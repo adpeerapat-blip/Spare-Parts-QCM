@@ -2804,26 +2804,26 @@ async function executeDirectCheckout(payload) {
         if (!product) throw new Error("ไม่พบอะไหล่รหัส " + pId + " ในระบบ");
         
         const stockQty = parseFloat(product.stock_qty) || 0;
-        if (stockQty < item.qty) {
-            throw new Error("สต็อกไม่เพียงพอ: อะไหล่ " + (product.name || pId) + " (" + pId + ") มีคงเหลือ " + stockQty + " ชิ้น แต่พยายามเบิก " + item.qty + " ชิ้น");
-        }
         
-        const prodLots = lots.filter(l => String(l.product_id).trim() === pId && (parseFloat(l.remaining_qty) || 0) > 0);
-        const totalLotQty = prodLots.reduce((sum, l) => sum + (parseFloat(l.remaining_qty) || 0), 0);
-        if (totalLotQty < stockQty) {
-            const diff = stockQty - totalLotQty;
-            lots.push({
-                lot_id: "LOT-SUPP-" + pId + "-" + Date.now(),
-                product_id: pId,
-                cost: parseFloat(product.cost) || 0,
-                price_a: parseFloat(product.price_a) || 0,
-                price_b: parseFloat(product.price_b) || 0,
-                price_c: parseFloat(product.price_c) || 0,
-                initial_qty: diff,
-                remaining_qty: diff,
-                created_at: getFormattedDateTimeString(),
-                note: "Lot สำรองคงเหลือ"
-            });
+        // หาก product มีสต็อกคงเหลือ และ Lot ยังน้อยกว่า stock_qty ให้สร้าง Lot สำรองให้อัตโนมัติ (ปลดล็อกให้เบิกได้แม้สต็อกไม่พอหรือเป็น 0)
+        if (stockQty > 0) {
+            const prodLots = lots.filter(l => String(l.product_id).trim() === pId && (parseFloat(l.remaining_qty) || 0) > 0);
+            const totalLotQty = prodLots.reduce((sum, l) => sum + (parseFloat(l.remaining_qty) || 0), 0);
+            if (totalLotQty < stockQty) {
+                const diff = stockQty - totalLotQty;
+                lots.push({
+                    lot_id: "LOT-SUPP-" + pId + "-" + Date.now(),
+                    product_id: pId,
+                    cost: parseFloat(product.cost) || 0,
+                    price_a: parseFloat(product.price_a) || 0,
+                    price_b: parseFloat(product.price_b) || 0,
+                    price_c: parseFloat(product.price_c) || 0,
+                    initial_qty: diff,
+                    remaining_qty: diff,
+                    created_at: getFormattedDateTimeString(),
+                    note: "Lot สำรองคงเหลือ"
+                });
+            }
         }
     });
     
@@ -2869,6 +2869,25 @@ async function executeDirectCheckout(payload) {
                 subtotal: takeQty * lotPrice
             });
         });
+        
+        // หากยังมีจำนวนที่เบิกเกินสต็อกคงเหลือ (ยอดติดลบ / Backorder)
+        if (neededQty > 0) {
+            let fallbackPrice = item.price;
+            if (item.priceLevel === 'A' && product.price_a) fallbackPrice = parseFloat(product.price_a) || 0;
+            else if (item.priceLevel === 'B' && product.price_b) fallbackPrice = parseFloat(product.price_b) || 0;
+            else if (item.priceLevel === 'C' && product.price_c) fallbackPrice = parseFloat(product.price_c) || 0;
+            
+            checkoutItems.push({
+                detail_id: "",
+                product_id: pId,
+                lot_id: "LOT-BACKORDER-" + pId,
+                qty: neededQty,
+                unit_cost: parseFloat(product.cost) || 0,
+                price: fallbackPrice,
+                subtotal: neededQty * fallbackPrice,
+                is_backorder: true
+            });
+        }
         
         product.stock_qty = (parseFloat(product.stock_qty) || 0) - item.qty;
     });
@@ -3250,25 +3269,24 @@ async function executeDirectUpdateApprovalStatus(payload) {
                 const product = prodMap[pId];
                 if (!product) throw new Error("ไม่พบรหัสสินค้า " + pId + " ในระบบ");
                 const stockQty = parseFloat(product.stock_qty) || 0;
-                if (stockQty < q) {
-                    throw new Error("สต็อกไม่เพียงพอสำหรับ " + (product.name || pId));
-                }
-                const prodLots = lots.filter(l => String(l.product_id).trim() === pId && (parseFloat(l.remaining_qty) || 0) > 0);
-                const totalLotQty = prodLots.reduce((sum, l) => sum + (parseFloat(l.remaining_qty) || 0), 0);
-                if (totalLotQty < stockQty) {
-                    const diff = stockQty - totalLotQty;
-                    lots.push({
-                        lot_id: "LOT-SUPP-" + pId + "-" + Date.now(),
-                        product_id: pId,
-                        cost: parseFloat(product.cost) || 0,
-                        price_a: parseFloat(product.price_a) || 0,
-                        price_b: parseFloat(product.price_b) || 0,
-                        price_c: parseFloat(product.price_c) || 0,
-                        initial_qty: diff,
-                        remaining_qty: diff,
-                        created_at: getFormattedDateTimeString(),
-                        note: "Lot สำรองคงเหลือ"
-                    });
+                if (stockQty > 0) {
+                    const prodLots = lots.filter(l => String(l.product_id).trim() === pId && (parseFloat(l.remaining_qty) || 0) > 0);
+                    const totalLotQty = prodLots.reduce((sum, l) => sum + (parseFloat(l.remaining_qty) || 0), 0);
+                    if (totalLotQty < stockQty) {
+                        const diff = stockQty - totalLotQty;
+                        lots.push({
+                            lot_id: "LOT-SUPP-" + pId + "-" + Date.now(),
+                            product_id: pId,
+                            cost: parseFloat(product.cost) || 0,
+                            price_a: parseFloat(product.price_a) || 0,
+                            price_b: parseFloat(product.price_b) || 0,
+                            price_c: parseFloat(product.price_c) || 0,
+                            initial_qty: diff,
+                            remaining_qty: diff,
+                            created_at: getFormattedDateTimeString(),
+                            note: "Lot สำรองคงเหลือ"
+                        });
+                    }
                 }
             });
             
@@ -3307,6 +3325,21 @@ async function executeDirectUpdateApprovalStatus(payload) {
                         subtotal: takeQty * price
                     });
                 });
+                
+                // หากยังมีจำนวนที่เบิกเกินสต็อกคงเหลือ (ยอดติดลบ / Backorder)
+                if (neededQty > 0) {
+                    const fallbackPrice = parseFloat(item.price) || (parseFloat(product.price_a) || 0);
+                    newItems.push({
+                        detail_id: targetTx.id + "-" + (newItems.length + 1),
+                        product_id: pId,
+                        lot_id: "LOT-BACKORDER-" + pId,
+                        qty: neededQty,
+                        unit_cost: parseFloat(product.cost) || 0,
+                        price: fallbackPrice,
+                        subtotal: neededQty * fallbackPrice,
+                        is_backorder: true
+                    });
+                }
                 
                 product.stock_qty = (parseFloat(product.stock_qty) || 0) - (parseFloat(item.qty) || 0);
             });

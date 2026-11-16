@@ -1482,28 +1482,26 @@ function updateApprovalStatus(payload) {
         for (const prodId in productNeededTotals) {
           const product = prodRowMap[prodId];
           if (!product) throw new Error("ไม่พบรหัสสินค้า " + prodId + " ในระบบ");
-          const totalReq = productNeededTotals[prodId];
-          if (product.stock < totalReq) {
-            throw new Error("สต็อกไม่เพียงพอ: อะไหล่ " + product.name + " (" + prodId + ") มีคงเหลือ " + product.stock + " ชิ้น แต่ต้องการเบิก " + totalReq + " ชิ้น");
-          }
           
-          // ตรวจสอบ Lot สำรอง
-          const prodLots = lots.filter(l => String(l.product_id).trim() === prodId && l.remaining_qty > 0);
-          const totalLotQty = prodLots.reduce((sum, l) => sum + l.remaining_qty, 0);
-          if (totalLotQty < product.stock) {
-            const diff = product.stock - totalLotQty;
-            lots.push({
-              lot_id: "LOT-SUPP-" + prodId + "-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
-              product_id: prodId,
-              cost: product.cost,
-              price_a: product.price_a,
-              price_b: product.price_b,
-              price_c: product.price_c,
-              initial_qty: diff,
-              remaining_qty: diff,
-              created_at: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss"),
-              note: "Lot สำรองคงเหลือ (ปรับปรุงรายการอนุมัติ)"
-            });
+          // ตรวจสอบ Lot สำรอง (หาก product.stock > 0)
+          if (product.stock > 0) {
+            const prodLots = lots.filter(l => String(l.product_id).trim() === prodId && l.remaining_qty > 0);
+            const totalLotQty = prodLots.reduce((sum, l) => sum + l.remaining_qty, 0);
+            if (totalLotQty < product.stock) {
+              const diff = product.stock - totalLotQty;
+              lots.push({
+                lot_id: "LOT-SUPP-" + prodId + "-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+                product_id: prodId,
+                cost: product.cost,
+                price_a: product.price_a,
+                price_b: product.price_b,
+                price_c: product.price_c,
+                initial_qty: diff,
+                remaining_qty: diff,
+                created_at: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss"),
+                note: "Lot สำรองคงเหลือ (ปรับปรุงรายการอนุมัติ)"
+              });
+            }
           }
         }
         
