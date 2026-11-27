@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="referrer" content="no-referrer">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <link rel="icon" type="image/png" href="favicon.png">
     <title>แคตตาล็อกอะไหล่เครื่องจักร (Spare Parts Catalog)</title>
     <script src="https://cdn.tailwindcss.com"></script>
@@ -194,6 +194,19 @@
                 <div class="border-t border-gray-100 pt-5 mb-6">
                     <p class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">รายละเอียดเพิ่มเติม</p>
                     <p id="mdm_note" class="text-gray-700 text-sm whitespace-pre-line leading-relaxed bg-gray-50 border border-gray-100 rounded-xl p-4"></p>
+                </div>
+
+                <!-- คู่มือและวิดีโอประจำเครื่อง (Machine Manuals & Videos) -->
+                <div id="mdm_manuals_section" class="border-t border-gray-100 pt-5 mb-6">
+                    <div class="flex items-center justify-between mb-3">
+                        <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                            <i class="fa-solid fa-book-bookmark text-purple-600"></i> คู่มือและคลิปวิดีโอประจำเครื่อง
+                        </h3>
+                        <span id="mdm_manuals_count_badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700">0 รายการ</span>
+                    </div>
+                    <div id="mdm_manuals_list" class="space-y-3">
+                        <!-- รายการคู่มือที่ผูกกับเครื่องจักรนี้ -->
+                    </div>
                 </div>
 
                 <!-- ปุ่มดูอะไหล่ -->
@@ -563,28 +576,30 @@
         <!-- Sidebar Backdrop -->
         <div id="sidebarBackdrop" class="fixed inset-0 bg-black bg-opacity-50 z-40 hidden md:hidden transition-opacity" onclick="toggleSidebar()"></div>
 
-        <!-- Sidebar (ซ้าย) -->
-        <aside id="sidebar" class="bg-slate-800 text-white w-72 md:w-64 flex-shrink-0 flex flex-col absolute md:relative inset-y-0 left-0 transform -translate-x-full md:translate-x-0 transition-transform z-50 h-full shadow-2xl md:shadow-none">
+        <!-- Sidebar (ซ้าย) - ซ่อนไว้ตั้งแต่เริ่มต้น จะแสดงเมื่อล็อกอินแล้วเท่านั้น -->
+        <aside id="sidebar" style="display: none;" class="bg-slate-800 text-white w-72 md:w-64 flex-shrink-0 flex flex-col absolute md:relative inset-y-0 left-0 transform -translate-x-full md:translate-x-0 transition-transform z-50 h-full shadow-2xl md:shadow-none">
             <div class="p-5 flex justify-between items-center border-b border-slate-700/50">
-                <h1 class="text-xl font-bold truncate tracking-wide"><i class="fa-solid fa-gears mr-2 text-blue-400"></i> Spare Parts QCM</h1>
+                <h1 class="text-xl font-bold truncate tracking-wide flex items-center gap-2.5">
+                    <img src="favicon.png" alt="Logo" class="w-7 h-7 object-contain rounded-lg bg-white/15 p-1 shadow-sm">
+                    <span>Spare Parts QCM</span>
+                </h1>
                 <button class="md:hidden text-gray-400 hover:text-white p-2 rounded-lg hover:bg-slate-700 transition" onclick="toggleSidebar()">
                     <i class="fa-solid fa-times text-xl"></i>
                 </button>
             </div>
-            <nav class="flex-1 overflow-y-auto py-6 hide-scroll">
+            <nav class="flex-1 overflow-y-auto py-4 hide-scroll">
                 <ul class="space-y-1.5 px-3 text-sm font-medium">
-                    <!-- สาธารณะ: ดูได้โดยไม่ต้องล็อกอิน -->
-                    <li><a href="#" onclick="switchView('view-catalog', this)" class="menu-item flex items-center px-4 py-3.5 rounded-lg bg-blue-600 text-white shadow-md shadow-blue-900/20 transition-all"><i class="fa-solid fa-box-open mr-3 w-5 text-center flex-shrink-0"></i><span class="flex-1">แคตตาล็อกสินค้า</span><i class="fa-solid fa-globe text-blue-300 text-xs"></i></a></li>
-                    <!-- Protected items: ซ่อนเมื่อยังไม่ล็อกอิน -->
+                    <!-- Protected items: เข้าถึงได้เฉพาะเมื่อล็อกอินและได้รับสิทธิ์ -->
+                    <li class="protected-nav-item hidden" data-view="view-catalog"><a href="#" onclick="switchView('view-catalog', this)" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-box-open mr-3 w-5 text-center flex-shrink-0 text-blue-400"></i><span class="flex-1">แคตตาล็อกสินค้า</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-manual" id="nav-item-manual"><a href="#" onclick="switchView('view-manual', this); initManualView();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-book mr-3 w-5 text-center flex-shrink-0 text-purple-400"></i><span>คู่มือ</span></a></li>
                     <li class="protected-nav-item hidden border-t border-slate-700/30 my-1 pt-1" data-view="divider-pos"></li>
-                    <li class="protected-nav-item hidden" data-view="view-pos"><a href="#" onclick="switchView('view-pos', this); initPOS();" class="menu-item flex items-center px-4 py-3.5 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-calculator mr-3 w-5 text-center flex-shrink-0 text-amber-400"></i><span class="font-bold text-amber-300">ระบบเบิกจ่าย (POS)</span></a></li>
-                    <li class="protected-nav-item hidden" data-view="view-approval" id="nav-item-approval"><a href="#" onclick="switchView('view-approval', this); initApprovalView();" class="menu-item flex items-center px-4 py-3.5 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-file-signature mr-3 w-5 text-center flex-shrink-0 text-emerald-400"></i><span class="font-bold text-emerald-300 flex-1">อนุมัติเอกสาร</span><span id="approvalPendingBadge" class="hidden ml-auto bg-amber-500 text-slate-900 text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-sm">0</span></a></li>
-                    <li class="protected-nav-item hidden" data-view="view-transactions"><a href="#" onclick="switchView('view-transactions', this); loadTransactions();" class="menu-item flex items-center px-4 py-3.5 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-receipt mr-3 w-5 text-center flex-shrink-0"></i><span>ประวัติการเบิกจ่าย</span></a></li>
-                    <li class="protected-nav-item hidden" data-view="view-restock"><a href="#" onclick="switchView('view-restock', this);" class="menu-item flex items-center px-4 py-3.5 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-boxes-stacked mr-3 w-5 text-center flex-shrink-0 text-sky-400"></i><span class="font-bold text-sky-300">เติมสต็อกอะไหล่</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-pos"><a href="#" onclick="switchView('view-pos', this); initPOS();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-calculator mr-3 w-5 text-center flex-shrink-0 text-amber-400"></i><span class="font-bold text-amber-300">ระบบเบิกจ่าย (POS)</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-approval" id="nav-item-approval"><a href="#" onclick="switchView('view-approval', this); initApprovalView();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-file-signature mr-3 w-5 text-center flex-shrink-0 text-emerald-400"></i><span class="font-bold text-emerald-300 flex-1">อนุมัติเอกสาร</span><span id="approvalPendingBadge" class="hidden ml-auto bg-amber-500 text-slate-900 text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-sm">0</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-transactions"><a href="#" onclick="switchView('view-transactions', this); loadTransactions();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-receipt mr-3 w-5 text-center flex-shrink-0"></i><span>ประวัติการเบิกจ่าย</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-restock"><a href="#" onclick="switchView('view-restock', this);" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-boxes-stacked mr-3 w-5 text-center flex-shrink-0 text-sky-400"></i><span class="font-bold text-sky-300">เติมสต็อกอะไหล่</span></a></li>
                     <li class="protected-nav-item hidden border-t border-slate-700/30 my-1 pt-1" data-view="divider-admin"></li>
-                    <li class="protected-nav-item hidden" data-view="view-report"><a href="#" onclick="switchView('view-report', this); initReportView();" class="menu-item flex items-center px-4 py-3.5 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-chart-pie mr-3 w-5 text-center flex-shrink-0 text-emerald-400"></i><span>Report</span></a></li>
-                    <li class="protected-nav-item hidden" data-view="view-settings"><a href="#" onclick="switchView('view-settings', this); initSettingsView();" class="menu-item flex items-center px-4 py-3.5 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-cog mr-3 w-5 text-center flex-shrink-0 text-slate-400"></i><span>ตั้งค่าระบบ</span></a></li>
-                    <li id="nav-item-manual" data-view="view-manual"><a href="#" onclick="switchView('view-manual', this); initManualView();" class="menu-item flex items-center px-4 py-3.5 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-book mr-3 w-5 text-center flex-shrink-0 text-purple-400"></i><span>คู่มือ</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-report"><a href="#" onclick="switchView('view-report', this); initReportView();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-chart-pie mr-3 w-5 text-center flex-shrink-0 text-emerald-400"></i><span>Report</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-settings"><a href="#" onclick="switchView('view-settings', this); initSettingsView();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-cog mr-3 w-5 text-center flex-shrink-0 text-slate-400"></i><span>ตั้งค่าระบบ</span></a></li>
                 </ul>
             </nav>
             <!-- Auth Section -->
@@ -624,10 +639,13 @@
             <!-- Mobile Header -->
             <header class="bg-white shadow-sm flex items-center justify-between p-4 md:hidden z-30 sticky top-0">
                 <div class="flex items-center gap-3">
-                    <button class="text-slate-600 hover:text-blue-600 focus:outline-none p-1.5 rounded-md hover:bg-slate-100 transition" onclick="toggleSidebar()">
+                    <button id="mobileSidebarToggle" style="display: none;" class="text-slate-600 hover:text-blue-600 focus:outline-none p-1.5 rounded-md hover:bg-slate-100 transition" onclick="toggleSidebar()">
                         <i class="fa-solid fa-bars text-xl"></i>
                     </button>
-                    <h1 class="text-lg font-bold text-slate-800 truncate whitespace-nowrap"><i class="fa-solid fa-gears text-blue-600 mr-2 hidden sm:inline-block"></i> Spare Parts</h1>
+                    <h1 class="text-lg font-bold text-slate-800 truncate whitespace-nowrap flex items-center gap-2">
+                        <img src="favicon.png" alt="Logo" class="w-6 h-6 object-contain">
+                        <span>Spare Parts</span>
+                    </h1>
                 </div>
                 <!-- ปุ่ม Refresh บนมือถือ -->
                 <button onclick="fetchData(true)" class="text-slate-600 hover:text-blue-600 p-2 rounded-xl hover:bg-slate-100 transition duration-200 flex items-center gap-1.5 text-sm font-semibold border border-gray-200 shadow-sm" title="รีเฟรชข้อมูล">
@@ -638,7 +656,67 @@
 
             <div class="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 w-full relative">
                 
-                <section id="view-catalog" class="view-section active w-full">
+                <!-- ================== Guest Wall Section (ต้องล็อกอินก่อนเข้าถึงเมนู) ================== -->
+                <section id="view-guest-wall" class="view-section w-full relative z-10 flex flex-col items-center justify-center min-h-[78vh] p-4 sm:p-6 text-center overflow-hidden">
+                    
+                    <!-- Ambient Floating Glow Blobs -->
+                    <div class="absolute -top-16 -left-16 w-72 h-72 bg-blue-400/20 rounded-full blur-3xl pointer-events-none animate-blob-1"></div>
+                    <div class="absolute -bottom-16 -right-16 w-80 h-80 bg-indigo-400/20 rounded-full blur-3xl pointer-events-none animate-blob-2"></div>
+                    <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-emerald-400/10 rounded-full blur-3xl pointer-events-none"></div>
+
+                    <!-- Main Card with Glassmorphism and Entrance Animation -->
+                    <div class="max-w-md w-full bg-white/95 backdrop-blur-xl rounded-3xl p-7 sm:p-9 border border-white/80 shadow-[0_25px_60px_-15px_rgba(30,58,138,0.18)] relative overflow-hidden animate-guest-card transition-all duration-300 hover:shadow-[0_30px_70px_-15px_rgba(30,58,138,0.25)]">
+                        
+                        <!-- Top Accent Line -->
+                        <div class="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400"></div>
+
+                        <!-- Animated Logo with Glow & Floating Motion -->
+                        <div class="relative mx-auto mb-6 w-24 h-24 flex items-center justify-center animate-float-logo">
+                            <!-- Pulsing Ambient Glow -->
+                            <div class="absolute inset-0 rounded-3xl bg-gradient-to-tr from-blue-500/35 via-indigo-500/25 to-emerald-400/35 blur-xl animate-pulse"></div>
+                            <!-- Rotating Gradient Halo Ring -->
+                            <div class="absolute -inset-1 rounded-[26px] bg-gradient-to-r from-blue-500 via-emerald-400 to-indigo-500 opacity-70 blur-sm animate-spin-slow"></div>
+                            <!-- Logo Card Badge -->
+                            <div class="relative w-24 h-24 rounded-2xl bg-white p-3.5 shadow-xl border border-slate-100 flex items-center justify-center transition-transform duration-300 hover:scale-105 group cursor-pointer" onclick="showLoginDialog()" title="คลิกเพื่อเข้าสู่ระบบ">
+                                <img src="favicon.png" alt="PEERAPAT Logo" class="w-full h-full object-contain filter drop-shadow-sm transition-transform duration-300 group-hover:scale-110">
+                            </div>
+                        </div>
+
+                        <h2 class="text-2xl font-black text-slate-800 mb-2 tracking-tight">
+                            ยินดีต้อนรับสู่ระบบ <span class="bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 bg-clip-text text-transparent">Spare Parts QCM</span>
+                        </h2>
+                        <p class="text-xs text-slate-500 mb-6 leading-relaxed">
+                            กรุณาเข้าสู่ระบบด้วยบัญชีผู้ใช้ของคุณ เพื่อเข้าถึงเมนูแคตตาล็อกสินค้า คู่มือ และระบบงานต่างๆ หรือสมัครสมาชิกใหม่หากยังไม่มีบัญชี
+                        </p>
+
+                        <!-- Action Buttons with Shine Effect -->
+                        <div class="space-y-3">
+                            <button onclick="showLoginDialog()" class="btn-shine w-full py-3.5 px-5 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:via-indigo-700 hover:to-blue-800 text-white font-bold rounded-2xl transition-all duration-300 shadow-lg shadow-blue-500/30 hover:shadow-xl hover:shadow-blue-500/40 hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 text-sm tracking-wide group">
+                                <i class="fa-solid fa-right-to-bracket text-base transition-transform duration-300 group-hover:translate-x-1"></i>
+                                <span>เข้าสู่ระบบ (Login)</span>
+                            </button>
+                            <button onclick="showRegisterDialog()" class="w-full py-2.5 px-4 bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 font-bold rounded-2xl transition-all duration-200 border border-slate-200/80 hover:border-slate-300 shadow-xs hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 text-xs">
+                                <i class="fa-solid fa-user-plus text-blue-600"></i>
+                                <span>สมัครสมาชิกใหม่ (Register)</span>
+                            </button>
+                        </div>
+
+                        <!-- Feature Chips with Interactive Hover -->
+                        <div class="mt-6 pt-5 border-t border-slate-100/90 flex items-center justify-center gap-2 sm:gap-3 text-[11px] text-slate-600 flex-wrap">
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/60 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 transition-all cursor-default shadow-xs hover:scale-105 duration-200">
+                                <i class="fa-solid fa-circle-check text-emerald-500 text-[10px]"></i>แคตตาล็อกสินค้า
+                            </span>
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/60 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 transition-all cursor-default shadow-xs hover:scale-105 duration-200">
+                                <i class="fa-solid fa-circle-check text-emerald-500 text-[10px]"></i>คู่มือการใช้งาน
+                            </span>
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/60 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 transition-all cursor-default shadow-xs hover:scale-105 duration-200">
+                                <i class="fa-solid fa-circle-check text-emerald-500 text-[10px]"></i>ระบบเบิกจ่าย
+                            </span>
+                        </div>
+                    </div>
+                </section>
+
+                <section id="view-catalog" class="view-section hidden w-full">
                     <div class="flex flex-col lg:flex-row justify-between lg:items-end gap-5 mb-6 relative z-20">
                         <div class="min-w-max">
                             <h2 class="text-2xl sm:text-3xl font-bold text-gray-800 whitespace-nowrap">แคตตาล็อกระบบ</h2>
@@ -1121,46 +1199,199 @@
                 </section>
 
                 <section id="view-edit-mapping" class="view-section hidden w-full">
+                    <!-- Top View Header -->
                     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
-                            <h2 class="text-2xl sm:text-3xl font-bold text-gray-800">ดู/แก้ไขการจับคู่</h2>
-                            <p class="text-gray-500 text-sm mt-1">ค้นหา กรอง และจัดการการเชื่อมโยงระหว่างอะไหล่และเครื่องจักร</p>
+                            <h2 class="text-2xl sm:text-3xl font-bold text-gray-800 flex items-center gap-2.5">
+                                <i class="fa-solid fa-link text-indigo-600"></i> ดู/แก้ไขการจับคู่อะไหล่-เครื่องจักร
+                            </h2>
+                            <p class="text-gray-500 text-sm mt-1">เลือกรหัสเครื่องจักร เพื่อดู ตรวจสอบ และจัดการอะไหล่ทั้งหมดที่เชื่อมโยงกับเครื่องนั้น</p>
                         </div>
                         <div>
-                            <button onclick="switchView('view-settings')" class="text-xs font-bold text-gray-500 hover:text-gray-700 transition flex items-center gap-1.5"><i class="fa-solid fa-arrow-left"></i> กลับไปตั้งค่า</button>
+                            <button onclick="switchView('view-settings')" class="text-xs font-bold text-gray-500 hover:text-gray-700 transition flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 shadow-sm"><i class="fa-solid fa-arrow-left"></i> กลับไปตั้งค่า</button>
                         </div>
                     </div>
 
-                    <div class="flex flex-col md:flex-row justify-start items-center gap-4 mb-4 bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-full">
-                        <div class="relative w-full md:w-80 flex-shrink-0">
-                            <i class="fa-solid fa-search absolute left-3.5 top-3 text-gray-400"></i>
-                            <input type="text" id="searchMapping" onkeyup="renderMappingTable()" placeholder="พิมพ์ค้นหารหัส หรือชื่ออะไหล่ (เว้นวรรคได้)..." class="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500 text-sm transition">
+                    <!-- ================= Part 1: รายการเครื่องจักร (Machine Master View) ================= -->
+                    <div id="mappingMachinesView" class="space-y-6">
+                        <!-- Summary Stats Cards -->
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div class="bg-white rounded-2xl border border-gray-150 p-4 shadow-sm flex items-center gap-4">
+                                <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xl flex-shrink-0">
+                                    <i class="fa-solid fa-industry"></i>
+                                </div>
+                                <div>
+                                    <p class="text-xs text-gray-500 font-semibold">เครื่องจักรทั้งหมด</p>
+                                    <p class="text-2xl font-extrabold text-slate-800"><span id="statMappingTotalMachines">0</span> <span class="text-xs font-medium text-gray-400">เครื่อง</span></p>
+                                </div>
+                            </div>
+
+                            <div class="bg-white rounded-2xl border border-gray-150 p-4 shadow-sm flex items-center gap-4">
+                                <div class="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center text-xl flex-shrink-0">
+                                    <i class="fa-solid fa-link"></i>
+                                </div>
+                                <div>
+                                    <p class="text-xs text-gray-500 font-semibold">เครื่องที่มีอะไหล่ผูกอยู่</p>
+                                    <p class="text-2xl font-extrabold text-purple-600"><span id="statMappingMappedMachines">0</span> <span class="text-xs font-medium text-gray-400">เครื่อง</span></p>
+                                </div>
+                            </div>
+
+                            <div class="bg-white rounded-2xl border border-gray-150 p-4 shadow-sm flex items-center gap-4">
+                                <div class="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl flex-shrink-0">
+                                    <i class="fa-solid fa-wrench"></i>
+                                </div>
+                                <div>
+                                    <p class="text-xs text-gray-500 font-semibold">รายการจับคู่ทั้งหมด</p>
+                                    <p class="text-2xl font-extrabold text-blue-600"><span id="statMappingTotalRelations">0</span> <span class="text-xs font-medium text-gray-400">รายการ</span></p>
+                                </div>
+                            </div>
                         </div>
-                        
-                        <div class="w-full md:w-72 flex-shrink-0">
-                            <select id="filterMappingMachine" onchange="renderMappingTable()" class="w-full p-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500 bg-white text-sm shadow-sm cursor-pointer transition">
-                                <option value="all">-- ทุกเครื่องจักร --</option>
-                            </select>
+
+                        <!-- Search / Filter toolbar -->
+                        <div class="bg-white p-4 rounded-2xl border border-gray-150 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
+                            <div class="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto flex-1">
+                                <div class="relative w-full sm:w-80">
+                                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+                                    <input type="text" id="searchMappingMachine" onkeyup="renderMappingTable()" placeholder="ค้นหารหัส หรือชื่อเครื่องจักร..." class="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
+                                </div>
+
+                                <div class="w-full sm:w-60">
+                                    <select id="filterMappingMachineGroup" onchange="renderMappingTable()" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
+                                        <option value="all">-- ทุกกลุ่มเครื่องจักร --</option>
+                                    </select>
+                                </div>
+
+                                <div class="w-full sm:w-48">
+                                    <select id="filterMappingStatus" onchange="renderMappingTable()" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
+                                        <option value="all">ทั้งหมด</option>
+                                        <option value="mapped">เฉพาะที่มีอะไหล่ผูก</option>
+                                        <option value="unmapped">ยังไม่มีอะไหล่ผูก</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="text-xs text-slate-500 font-medium whitespace-nowrap">
+                                พบเครื่องจักร: <span id="countMappingMachinesFiltered" class="font-bold text-purple-600">0</span> เครื่อง
+                            </div>
+                        </div>
+
+                        <!-- Machines Grid -->
+                        <div id="mappingMachinesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                            <!-- Dynamic machine cards populated by JS -->
                         </div>
                     </div>
 
-                    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden w-full">
-                        <div class="overflow-x-auto w-full table-scroll pb-2">
-                            <table class="min-w-full text-left text-sm whitespace-nowrap">
-                                <thead class="bg-slate-50 text-slate-700 border-b border-gray-200">
-                                    <tr>
-                                        <th class="p-4 w-12 text-center font-semibold">#</th>
-                                        <th class="p-4 font-semibold">รหัสสินค้า (Product)</th>
-                                        <th class="p-4 font-semibold">รหัสเครื่องจักร (Machine)</th>
-                                        <th class="p-4 w-24 text-center font-semibold">ยกเลิกจับคู่</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="editMappingTableBody" class="divide-y divide-gray-100 bg-white">
-                                </tbody>
-                            </table>
+                    <!-- ================= Part 2: รายละเอียดอะไหล่ของเครื่องจักร (Detail View) ================= -->
+                    <div id="mappingDetailView" class="hidden space-y-6">
+                        <!-- Navigation / Breadcrumbs -->
+                        <div class="flex items-center justify-between gap-4">
+                            <button type="button" onclick="backToMappingMachinesView()" class="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-xl text-sm transition border border-gray-200 shadow-sm hover:-translate-y-0.5">
+                                <i class="fa-solid fa-arrow-left"></i> กลับหน้ารวมเครื่องจักร
+                            </button>
+                            <div class="text-xs sm:text-sm text-slate-500 truncate max-w-md">
+                                <span>ดู/แก้ไขการจับคู่</span> <i class="fa-solid fa-chevron-right text-[10px] mx-1 text-slate-400"></i> <span id="mdBreadcrumbName" class="font-bold text-purple-700"></span>
+                            </div>
+                        </div>
+
+                        <!-- Machine Banner -->
+                        <div id="mappingDetailMachineBanner" class="bg-gradient-to-br from-slate-900 to-purple-950 rounded-3xl p-6 text-white shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
+                            <div class="flex flex-col sm:flex-row items-center sm:items-start gap-5 text-center sm:text-left">
+                                <div class="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/20 p-2 flex items-center justify-center overflow-hidden flex-shrink-0">
+                                    <img id="mdBannerImage" src="" alt="" class="max-w-full max-h-full object-contain rounded-xl" referrerpolicy="no-referrer" onerror="handleImgError(this)">
+                                </div>
+                                <div>
+                                    <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-2">
+                                        <span class="text-xs font-semibold text-purple-300 uppercase tracking-wider">รหัสเครื่องจักร:</span>
+                                        <span id="mdBannerId" class="bg-purple-500/30 text-purple-200 border border-purple-400/30 text-xs font-bold px-3 py-1 rounded-lg font-mono"></span>
+                                        <span id="mdBannerUnit" class="bg-white/10 text-white text-xs px-2.5 py-0.5 rounded-full"></span>
+                                    </div>
+                                    <h3 id="mdBannerName" class="text-xl sm:text-2xl font-extrabold text-white leading-snug"></h3>
+                                    <div class="flex flex-wrap items-center justify-center sm:justify-start gap-4 mt-3 text-xs text-purple-200/90">
+                                        <span><i class="fa-solid fa-folder mr-1 text-purple-400"></i> กลุ่ม: <strong id="mdBannerGroup" class="text-white">-</strong></span>
+                                        <span><i class="fa-solid fa-map-location-dot mr-1 text-purple-400"></i> พื้นที่: <strong id="mdBannerStorage" class="text-white">-</strong></span>
+                                        <span><i class="fa-solid fa-wrench mr-1 text-purple-400"></i> อะไหล่ที่ผูก: <strong id="mdBannerPartsCount" class="text-amber-300 font-bold">0</strong> รายการ</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button type="button" onclick="openAddPartToCurrentMachineModal()" class="px-5 py-3 bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-600 hover:to-indigo-600 text-white font-bold rounded-2xl text-sm transition flex items-center gap-2 shadow-lg shadow-purple-500/30 flex-shrink-0 hover:-translate-y-0.5">
+                                <i class="fa-solid fa-plus-circle text-base"></i> ผูกอะไหล่เพิ่มให้เครื่องนี้
+                            </button>
+                        </div>
+
+                        <!-- Mapped Parts Section -->
+                        <div class="bg-white rounded-2xl border border-gray-150 shadow-sm overflow-hidden">
+                            <!-- Search in machine parts -->
+                            <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50/50">
+                                <div class="relative w-full sm:w-80">
+                                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+                                    <input type="text" id="searchMappedPartInCurrentMachine" onkeyup="renderCurrentMachinePartsTable()" placeholder="ค้นหารหัส หรือชื่ออะไหล่ในเครื่องนี้..." class="w-full pl-10 pr-4 py-2 bg-white border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 transition">
+                                </div>
+                                <div class="text-xs text-slate-500 font-medium">
+                                    รายการอะไหล่ในเครื่องนี้: <span id="countCurrentMachineParts" class="font-bold text-purple-600">0</span> รายการ
+                                </div>
+                            </div>
+
+                            <!-- Table -->
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr class="bg-slate-50 border-b border-gray-150 text-xs font-bold text-slate-600 uppercase tracking-wider">
+                                            <th class="py-3.5 px-4 text-center w-16">ลำดับ</th>
+                                            <th class="py-3.5 px-4 text-center w-20">รูปภาพ</th>
+                                            <th class="py-3.5 px-4 min-w-[160px]">รหัสสินค้า</th>
+                                            <th class="py-3.5 px-4 min-w-[240px]">ชื่ออะไหล่</th>
+                                            <th class="py-3.5 px-4 text-center w-32">สต็อกคงเหลือ</th>
+                                            <th class="py-3.5 px-4 text-right w-36">ราคา (฿)</th>
+                                            <th class="py-3.5 px-4 text-center w-28">ยกเลิกจับคู่</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="currentMachinePartsTableBody" class="divide-y divide-gray-100 text-sm">
+                                        <!-- Dynamic rows -->
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     </div>
+
+                    <!-- Hidden legacy tbody for any fallback -->
+                    <table class="hidden"><tbody id="editMappingTableBody"></tbody></table>
                 </section>
+
+                <!-- ================== Quick Add Part to Machine Modal ================== -->
+                <div id="quickAddPartModal" class="fixed inset-0 bg-gray-900 bg-opacity-60 z-[105] flex items-center justify-center hidden backdrop-blur-sm p-4 overflow-y-auto" onclick="closeQuickAddPartModal()">
+                    <div class="bg-white rounded-3xl w-full max-w-2xl shadow-2xl transform transition-all my-auto overflow-hidden flex flex-col max-h-[90vh]" onclick="event.stopPropagation()">
+                        <!-- Modal Header -->
+                        <div class="flex justify-between items-center p-6 border-b border-gray-100 flex-shrink-0 bg-slate-50">
+                            <div>
+                                <h3 class="text-xl font-bold text-slate-800"><i class="fa-solid fa-link text-purple-600 mr-2"></i>ผูกอะไหล่กับเครื่องจักร</h3>
+                                <p class="text-xs text-gray-500 mt-0.5">เครื่องจักร: <strong id="quickAddModalMachineName" class="text-purple-700"></strong></p>
+                            </div>
+                            <button onclick="closeQuickAddPartModal()" class="text-gray-400 hover:text-red-500 transition p-2 rounded-lg hover:bg-red-50">
+                                <i class="fa-solid fa-times text-lg"></i>
+                            </button>
+                        </div>
+
+                        <!-- Modal Body -->
+                        <div class="p-6 overflow-y-auto hide-scroll flex-1 space-y-4">
+                            <div class="relative">
+                                <i class="fa-solid fa-search absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+                                <input type="text" id="searchQuickAddPartInput" onkeyup="renderQuickAddPartList()" placeholder="พิมพ์ค้นหารหัส หรือชื่ออะไหล่ที่ต้องการผูก..." class="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
+                            </div>
+
+                            <div id="quickAddPartListContainer" class="space-y-2 max-h-[50vh] overflow-y-auto pr-1">
+                                <!-- Dynamic part list with "+ ผูกรายการนี้" button -->
+                            </div>
+                        </div>
+
+                        <!-- Modal Footer -->
+                        <div class="p-4 border-t border-gray-100 bg-slate-50 flex justify-end">
+                            <button type="button" onclick="closeQuickAddPartModal()" class="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-xl text-sm transition">
+                                ปิดหน้าต่าง
+                            </button>
+                        </div>
+                    </div>
+                </div>
 
                 <!-- ================== หน้าระบบเบิกจ่าย (POS) ================== -->
                 <section id="view-pos" class="view-section hidden w-full h-[calc(100vh-130px)] flex flex-col lg:flex-row gap-4 lg:gap-6 relative z-10">
@@ -1940,13 +2171,13 @@
                         </div>
 
                         <!-- Card 5: ดู/แก้ไขการจับคู่ -->
-                        <div id="card-settings-edit-mapping" onclick="switchView('view-edit-mapping')" class="bg-white rounded-2xl border border-gray-150 p-6 hover:shadow-xl hover:border-indigo-200 transition-all duration-300 cursor-pointer flex gap-4 items-start group hidden">
+                        <div id="card-settings-edit-mapping" onclick="switchView('view-edit-mapping'); initEditMappingView();" class="bg-white rounded-2xl border border-gray-150 p-6 hover:shadow-xl hover:border-indigo-200 transition-all duration-300 cursor-pointer flex gap-4 items-start group hidden">
                             <div class="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0 group-hover:bg-indigo-600 group-hover:text-white transition-all duration-300">
-                                <i class="fa-solid fa-table-list text-xl"></i>
+                                <i class="fa-solid fa-link text-xl"></i>
                             </div>
                             <div>
                                 <h3 class="text-lg font-bold text-slate-800 group-hover:text-indigo-600 transition-all duration-300">ดู/แก้ไขการจับคู่</h3>
-                                <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">ดูตารางการจับคู่เครื่องจักรกับอะไหล่ ค้นหา และกดยกเลิกการเชื่อมโยงความสัมพันธ์ได้</p>
+                                <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">เลือกดูตามเครื่องจักรเพื่อจัดการอะไหล่ที่เชื่อมโยง ค้นหา ผูกเพิ่ม หรือยกเลิกการจับคู่</p>
                             </div>
                         </div>
 
@@ -2057,6 +2288,7 @@
                                         <th scope="col" class="px-4 py-3 font-semibold">แผนก / ฝ่าย</th>
                                         <th scope="col" class="px-4 py-3 font-semibold">ติดต่อ (เบอร์/อีเมล)</th>
                                         <th scope="col" class="px-4 py-3 font-semibold text-center">สิทธิ์การใช้งาน</th>
+                                        <th scope="col" class="px-4 py-3 font-semibold text-center">สิทธิ์เข้าถึงเมนู</th>
                                         <th scope="col" class="px-4 py-3 font-semibold text-center">สิทธิ์อนุมัติเอกสาร</th>
                                         <th scope="col" class="px-4 py-3 font-semibold text-center">ระดับราคาที่ได้</th>
                                         <th scope="col" class="px-4 py-3 font-semibold text-center">การจัดการ</th>
@@ -2160,12 +2392,12 @@
 
                 <!-- ================== Upload / Edit Manual Modal ================== -->
                 <div id="uploadManualModal" class="fixed inset-0 bg-gray-900 bg-opacity-60 z-[100] flex items-center justify-center hidden backdrop-blur-sm p-4 overflow-y-auto">
-                    <div class="bg-white rounded-3xl w-full max-w-lg shadow-2xl transform transition-all my-auto overflow-hidden flex flex-col max-h-[90vh]" onclick="event.stopPropagation()">
+                    <div class="bg-white rounded-3xl w-full max-w-2xl shadow-2xl transform transition-all my-auto overflow-hidden flex flex-col max-h-[92vh]" onclick="event.stopPropagation()">
                         <!-- Modal Header -->
-                        <div class="flex justify-between items-center p-6 border-b border-gray-100 flex-shrink-0">
+                        <div class="flex justify-between items-center p-6 border-b border-gray-100 flex-shrink-0 bg-slate-50">
                             <div>
                                 <h3 id="uploadManualModalTitle" class="text-xl font-bold text-slate-800"><i class="fa-solid fa-cloud-arrow-up text-purple-600 mr-2"></i>อัพโหลดคู่มือ</h3>
-                                <p class="text-xs text-gray-500 mt-0.5">กรอกข้อมูลคู่มือและเลือกไฟล์เอกสาร (ภาพหรือ PDF)</p>
+                                <p class="text-xs text-gray-500 mt-0.5">กรอกข้อมูลคู่มือ ผูกเครื่องจักร ลิงก์คลิป VDO และเลือกไฟล์เอกสาร (ภาพหรือ PDF)</p>
                             </div>
                             <button onclick="closeUploadManualModal()" class="text-gray-400 hover:text-red-500 transition p-2 rounded-lg hover:bg-red-50">
                                 <i class="fa-solid fa-times text-lg"></i>
@@ -2176,27 +2408,56 @@
                         <div class="p-6 overflow-y-auto hide-scroll flex-1">
                             <form id="formManual" onsubmit="submitManualForm(event)">
                                 <input type="hidden" id="manual_id_input" value="">
-                                <input type="hidden" id="manual_existing_file_url" value="">
-                                <input type="hidden" id="manual_existing_file_type" value="">
 
                                 <div class="space-y-4 mb-6">
+                                    <!-- ชื่อคู่มือ -->
                                     <div>
-                                        <label class="block text-sm font-semibold text-gray-700 mb-1.5">ชื่อคู่มือ <span class="text-red-500">*</span></label>
-                                        <input type="text" id="manual_title_input" required placeholder="เช่น คู่มือการใช้งานระบบเบิกจ่าย (POS)" class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
+                                        <label class="block text-sm font-semibold text-gray-700 mb-1.5">ชื่อกลุ่มคู่มือ <span class="text-red-500">*</span></label>
+                                        <input type="text" id="manual_title_input" required placeholder="เช่น คู่มือเครื่องดูดฝุ่นอุตสาหกรรม หรือ คู่มือระบบ POS" class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
                                     </div>
 
+                                    <!-- ผูกกับเครื่องจักร -->
+                                    <div>
+                                        <label class="block text-sm font-semibold text-gray-700 mb-1.5">
+                                            <i class="fa-solid fa-industry text-purple-600 mr-1"></i> ผูกกับเครื่องจักร (เลือกเพื่อให้แสดงในแคทตาล็อกเครื่อง)
+                                        </label>
+                                        <select id="manual_machine_id_input" class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
+                                            <option value="">-- ไม่ผูกกับเครื่องจักร (คู่มือทั่วไป) --</option>
+                                        </select>
+                                    </div>
+
+                                    <!-- แนบลิงก์คลิป VDO จาก YouTube -->
+                                    <div>
+                                        <label class="block text-sm font-semibold text-gray-700 mb-1.5">
+                                            <i class="fa-brands fa-youtube text-red-600 mr-1"></i> แนบลิงก์คลิป VDO (YouTube / วิดีโอแนะนำ)
+                                        </label>
+                                        <input type="url" id="manual_video_url_input" placeholder="เช่น https://www.youtube.com/watch?v=... หรือ https://youtu.be/..." class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition">
+                                        <p class="text-[11px] text-gray-400 mt-1"><i class="fa-solid fa-circle-info mr-1"></i> สามารถระบุลิงก์ YouTube เพื่อให้ผู้ใช้กดดูคลิปวิดีโอได้โดยตรง</p>
+                                    </div>
+
+                                    <!-- รายละเอียด -->
                                     <div>
                                         <label class="block text-sm font-semibold text-gray-700 mb-1.5">รายละเอียด</label>
-                                        <textarea id="manual_desc_input" rows="3" placeholder="อธิบายรายละเอียดหรือวัตถุประสงค์ของคู่มือ..." class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition"></textarea>
+                                        <textarea id="manual_desc_input" rows="2" placeholder="อธิบายรายละเอียดหรือวัตถุประสงค์ของคู่มือ..." class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-purple-500 focus:bg-white transition"></textarea>
                                     </div>
 
-                                    <div>
-                                        <label class="block text-sm font-semibold text-gray-700 mb-1.5">เลือกไฟล์คู่มือ (ภาพหรือ PDF) <span id="manual_file_required_star" class="text-red-500">*</span></label>
-                                        <input type="file" id="manual_file_input" accept="image/*,.pdf,application/pdf" class="w-full text-sm text-slate-500 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-purple-50 file:text-purple-700 hover:file:bg-purple-100 transition cursor-pointer border border-gray-200 rounded-xl bg-gray-50">
-                                        <p class="text-[11px] text-gray-400 mt-1.5"><i class="fa-solid fa-circle-info mr-1"></i> รองรับไฟล์รูปภาพ (JPG, PNG, WebP) และไฟล์เอกสาร PDF</p>
-                                        <div id="manual_current_file_preview" class="hidden mt-2 p-2.5 bg-purple-50 rounded-xl text-xs text-purple-700 flex items-center justify-between">
-                                            <span class="truncate" id="manual_current_file_name">ไฟล์เดิมแนบอยู่แล้ว</span>
-                                            <span class="text-[10px] bg-purple-200 text-purple-800 px-2 py-0.5 rounded-md font-bold">มีไฟล์แนบ</span>
+                                    <!-- ส่วนเลือกไฟล์คู่มือ (เพิ่มได้หลายไฟล์ใน 1 กลุ่มคู่มือ) -->
+                                    <div class="border-t border-gray-150 pt-4">
+                                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+                                            <div>
+                                                <label class="block text-sm font-bold text-gray-800">
+                                                    <i class="fa-solid fa-folder-open text-purple-600 mr-1.5"></i> รายการไฟล์เอกสารคู่มือ (ภาพหรือ PDF)
+                                                </label>
+                                                <p class="text-[11px] text-gray-400">เพิ่มได้หลายไฟล์ สามารถคลิกแก้ไขชื่อหัวข้อรายการตามต้องการ</p>
+                                            </div>
+                                            <button type="button" onclick="addManualFileRow()" class="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
+                                                <i class="fa-solid fa-plus text-xs"></i> เพิ่มหัวข้อไฟล์
+                                            </button>
+                                        </div>
+
+                                        <!-- Container รายการไฟล์ dynamic -->
+                                        <div id="manual_files_container" class="space-y-3 mt-3">
+                                            <!-- Dynamic file rows populated by JS -->
                                         </div>
                                     </div>
                                 </div>
@@ -2240,6 +2501,11 @@
                                     <i class="fa-solid fa-times text-lg"></i>
                                 </button>
                             </div>
+                        </div>
+
+                        <!-- Tab bar for Multi-files / Video switcher -->
+                        <div id="previewManualTabs" class="flex items-center gap-2 px-6 py-2.5 bg-slate-100 border-b border-gray-200 overflow-x-auto hide-scroll flex-shrink-0">
+                            <!-- Dynamic tabs -->
                         </div>
 
                         <!-- Body / Content Viewer -->

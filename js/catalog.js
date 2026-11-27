@@ -508,7 +508,9 @@
 
                     const isCancelledM = m.note && (m.note.trim() === 'ยกเลิกใช้' || m.note.includes('ยกเลิกใช้'));
 
-                    let card = `
+                                const mManualsCount = (db && Array.isArray(db.manuals)) ? db.manuals.filter(man => String(man.machine_id || '').trim() === String(m.id).trim()).length : 0;
+
+                                let card = `
                         <div onclick="${clickAction}" class="${isCancelledM ? 'bg-red-50/20 border-red-200 hover:border-red-300' : 'bg-white border-gray-200 hover:border-purple-300'} rounded-2xl shadow-sm border overflow-hidden hover:shadow-lg transition-all duration-300 group flex flex-col h-full transform hover:-translate-y-1 cursor-pointer">
                             <div class="h-56 bg-slate-800 overflow-hidden relative flex-shrink-0 flex items-center justify-center p-3">
                                 <img src="${escapeHTML(imgSource)}" alt="${escapeHTML(m.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="max-w-full max-h-full object-contain group-hover:scale-105 transition duration-500 rounded ${isCancelledM ? 'opacity-40 grayscale-[30%]' : ''}" onerror="handleImgError(this, '${escapeForJS(m.image_url || '')}')">
@@ -559,9 +561,16 @@
                                     <span class="text-xs font-semibold text-purple-600 bg-purple-50 px-2.5 py-1 rounded-md group-hover:bg-purple-600 group-hover:text-white transition-colors">
                                         คลิกเพื่อดูอะไหล่ <i class="fa-solid fa-arrow-right ml-1 text-[10px]"></i>
                                     </span>
-                                    <span class="text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md flex items-center gap-1" title="จำนวนอะไหล่ที่เชื่อมโยงกับเครื่องจักรนี้">
-                                        <i class="fa-solid fa-wrench text-[9px] text-slate-400"></i>อะไหล่: <strong class="text-slate-800">${partsCount}</strong> ชิ้น
-                                    </span>
+                                    <div class="flex items-center gap-1.5">
+                                        ${mManualsCount > 0 ? `
+                                        <span class="text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md flex items-center gap-1" title="มีคู่มือ/วิดีโอประจำเครื่อง">
+                                            <i class="fa-solid fa-book-bookmark text-[9px] text-purple-500"></i>คู่มือ: <strong class="text-purple-800">${mManualsCount}</strong>
+                                        </span>
+                                        ` : ''}
+                                        <span class="text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md flex items-center gap-1" title="จำนวนอะไหล่ที่เชื่อมโยงกับเครื่องจักรนี้">
+                                            <i class="fa-solid fa-wrench text-[9px] text-slate-400"></i>อะไหล่: <strong class="text-slate-800">${partsCount}</strong> ชิ้น
+                                        </span>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -816,6 +825,9 @@
                 document.getElementById('input_filterMachine').value = m.id + ' : ' + m.name;
                 setCatalogMode('products');
             };
+
+            // แสดงคู่มือและวิดีโอประจำเครื่อง
+            renderMachineDetailManuals(m);
 
             document.getElementById('machineDetailModal').classList.remove('hidden');
             document.body.style.overflow = 'hidden';
@@ -1819,46 +1831,417 @@
             });
         }
 
-        function renderMappingTable() {
-            const tbody = document.getElementById('editMappingTableBody');
-            const searchInput = document.getElementById('searchMapping');
-            const machineFilter = document.getElementById('filterMappingMachine');
-            
-            const searchKeywordString = searchInput ? searchInput.value.toLowerCase() : '';
-            const searchKeywords = searchKeywordString.split(/\s+/).filter(k => k.length > 0);
-            const selectedMachine = machineFilter ? machineFilter.value : 'all';
-            
-            tbody.innerHTML = '';
-            
-            let filteredMappings = db.mappings.filter(m => {
-                const pIdTrim = String(m.product_id).trim();
-                const mIdTrim = String(m.machine_id).trim();
-                const p = db.products.find(prod => String(prod.id).trim() === pIdTrim);
-                const pName = p ? String(p.name).toLowerCase() : '';
-                const pId = pIdTrim.toLowerCase();
-                const textToSearch = `${pId} ${pName}`;
-                
-                const matchSearch = searchKeywords.length === 0 || searchKeywords.every(kw => textToSearch.includes(kw));
-                const matchMachine = selectedMachine === 'all' || mIdTrim === String(selectedMachine).trim();
-                return matchSearch && matchMachine;
-            });
-            if (filteredMappings.length === 0) { tbody.innerHTML = `<tr><td colspan="4" class="p-8 text-center text-gray-500">ไม่พบรายการจับคู่ที่ตรงกับเงื่อนไขการค้นหา</td></tr>`; return; }
+        // ===== ดู/แก้ไขการจับคู่ (Mapping Management by Machine) =====
 
-            filteredMappings.forEach((m, index) => {
-                const pIdTrim = String(m.product_id).trim();
-                const mIdTrim = String(m.machine_id).trim();
-                const pName = db.products.find(p => String(p.id).trim() === pIdTrim)?.name || 'ไม่พบชื่อสินค้า';
-                const mName = db.machines.find(mac => String(mac.id).trim() === mIdTrim)?.name || 'ไม่พบชื่อเครื่องจักร';
-                let tr = `
-                    <tr class="hover:bg-slate-50 transition border-b border-gray-100 last:border-0">
-                        <td class="p-4 text-center text-gray-500">${index + 1}</td>
-                        <td class="p-4"><div class="font-bold text-blue-600">${escapeHTML(m.product_id)}</div><div class="text-sm text-gray-500 mt-0.5">${escapeHTML(pName)}</div></td>
-                        <td class="p-4"><div class="font-bold text-green-600">${escapeHTML(m.machine_id)}</div><div class="text-sm text-gray-500 mt-0.5">${escapeHTML(mName)}</div></td>
-                        <td class="p-4 text-center"><button onclick="requestDeleteMapping('${escapeForJS(m.product_id)}', '${escapeForJS(m.machine_id)}')" class="text-red-500 hover:text-red-700 bg-red-50 hover:bg-red-100 p-2.5 rounded-full transition shadow-sm" title="ยกเลิกการจับคู่"><i class="fa-solid fa-unlink"></i></button></td>
+        let currentSelectedMappingMachineId = null;
+
+        function initEditMappingView() {
+            currentSelectedMappingMachineId = null;
+            const machinesView = document.getElementById('mappingMachinesView');
+            const detailView = document.getElementById('mappingDetailView');
+            if (machinesView) machinesView.classList.remove('hidden');
+            if (detailView) detailView.classList.add('hidden');
+
+            // เติมกลุ่มเครื่องจักรใน Dropdown
+            const groupSelect = document.getElementById('filterMappingMachineGroup');
+            if (groupSelect && db && Array.isArray(db.machines)) {
+                const groups = [...new Set(db.machines.map(m => (m.group || '').trim()).filter(Boolean))].sort();
+                groupSelect.innerHTML = '<option value="all">-- ทุกกลุ่มเครื่องจักร --</option>' +
+                    groups.map(g => `<option value="${escapeHTML(g)}">${escapeHTML(g)}</option>`).join('');
+            }
+
+            renderMappingTable();
+        }
+
+        function renderMappingTable() {
+            // ถ้ากำลังเปิดดูเครื่องจักรใดอยู่ ให้เรนเดอร์ตารางอะไหล่ของเครื่องนั้น
+            if (currentSelectedMappingMachineId) {
+                renderCurrentMachinePartsTable();
+                return;
+            }
+
+            const grid = document.getElementById('mappingMachinesGrid');
+            const searchInput = document.getElementById('searchMappingMachine');
+            const groupSelect = document.getElementById('filterMappingMachineGroup');
+            const statusSelect = document.getElementById('filterMappingStatus');
+            const countEl = document.getElementById('countMappingMachinesFiltered');
+
+            const statTotalM = document.getElementById('statMappingTotalMachines');
+            const statMappedM = document.getElementById('statMappingMappedMachines');
+            const statTotalR = document.getElementById('statMappingTotalRelations');
+
+            if (!grid) return;
+
+            const machines = (db && Array.isArray(db.machines)) ? db.machines : [];
+            const mappings = (db && Array.isArray(db.mappings)) ? db.mappings : [];
+
+            // คำนวณจำนวนอะไหล่ที่ผูกในแต่ละเครื่องจักร
+            const machinePartsCountMap = new Map();
+            mappings.forEach(m => {
+                const mid = String(m.machine_id).trim();
+                machinePartsCountMap.set(mid, (machinePartsCountMap.get(mid) || 0) + 1);
+            });
+
+            // อัปเดตสถิติภาพรวม
+            if (statTotalM) statTotalM.innerText = machines.length;
+            if (statMappedM) {
+                const mappedCount = machines.filter(m => (machinePartsCountMap.get(String(m.id).trim()) || 0) > 0).length;
+                statMappedM.innerText = mappedCount;
+            }
+            if (statTotalR) statTotalR.innerText = mappings.length;
+
+            // กรองข้อมูลเครื่องจักร
+            const query = (searchInput ? searchInput.value.toLowerCase().trim() : '');
+            const keywords = query.split(/\s+/).filter(k => k.length > 0);
+            const selectedGroup = groupSelect ? groupSelect.value : 'all';
+            const selectedStatus = statusSelect ? statusSelect.value : 'all';
+
+            const filteredMachines = machines.filter(m => {
+                const mid = String(m.id).trim();
+                const mName = String(m.name || '').toLowerCase();
+                const mGroup = String(m.group || '').toLowerCase();
+                const mStorage = String(m.storage || '').toLowerCase();
+                const textToSearch = `${mid.toLowerCase()} ${mName} ${mGroup} ${mStorage}`;
+
+                const matchKeywords = keywords.length === 0 || keywords.every(kw => textToSearch.includes(kw));
+                const matchGroup = selectedGroup === 'all' || String(m.group || '').trim() === selectedGroup;
+
+                const partsCount = machinePartsCountMap.get(mid) || 0;
+                let matchStatus = true;
+                if (selectedStatus === 'mapped') matchStatus = partsCount > 0;
+                else if (selectedStatus === 'unmapped') matchStatus = partsCount === 0;
+
+                return matchKeywords && matchGroup && matchStatus;
+            });
+
+            if (countEl) countEl.innerText = filteredMachines.length;
+
+            if (filteredMachines.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full py-16 flex flex-col items-center justify-center text-gray-400 bg-white rounded-3xl border border-dashed border-gray-200 p-8">
+                        <i class="fa-solid fa-industry text-5xl mb-3 text-purple-200 block"></i>
+                        <p class="text-base font-bold text-slate-700">ไม่พบเครื่องจักรที่ตรงกับเงื่อนไขการค้นหา</p>
+                        <p class="text-xs text-slate-400 mt-1">ลองเปลี่ยนคำค้นหา หรือรีเซ็ตตัวกรองกลุ่มเครื่องจักร</p>
+                    </div>
+                `;
+                return;
+            }
+
+            grid.innerHTML = filteredMachines.map(m => {
+                const mid = String(m.id).trim();
+                const partsCount = machinePartsCountMap.get(mid) || 0;
+                const imgSource = formatImageUrl(m.image_url, 400);
+
+                return `
+                    <div onclick="openMachineMappingDetail('${escapeForJS(m.id)}')" class="bg-white rounded-2xl border border-gray-200 hover:border-purple-400 p-4 shadow-sm hover:shadow-xl transition-all duration-300 cursor-pointer flex flex-col group transform hover:-translate-y-1">
+                        <div class="h-44 bg-slate-100 rounded-xl overflow-hidden relative mb-3 flex items-center justify-center p-2">
+                            <img src="${escapeHTML(imgSource)}" alt="${escapeHTML(m.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="max-w-full max-h-full object-contain group-hover:scale-105 transition duration-500 rounded" onerror="handleImgError(this, '${escapeForJS(m.image_url || '')}')">
+                            <span class="absolute top-2.5 left-2.5 font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-900/90 text-white shadow-sm">${escapeHTML(m.id)}</span>
+                            ${m.group ? `<span class="absolute bottom-2.5 left-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white/95 text-slate-700 shadow-sm"><i class="fa-solid fa-folder text-purple-600 mr-1"></i>${escapeHTML(m.group)}</span>` : ''}
+                        </div>
+                        <h4 class="font-extrabold text-sm text-slate-800 line-clamp-2 leading-snug group-hover:text-purple-600 transition-colors mb-1.5" title="${escapeHTML(m.name)}">${escapeHTML(m.name)}</h4>
+                        ${m.storage ? `<p class="text-xs text-slate-400 mb-3 flex items-center gap-1"><i class="fa-solid fa-map-location-dot text-emerald-600 text-[11px]"></i> ${escapeHTML(m.storage)}</p>` : ''}
+                        <div class="mt-auto pt-3 border-t border-gray-100 flex items-center justify-between">
+                            ${partsCount > 0 ? `
+                            <span class="inline-flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-xl">
+                                <i class="fa-solid fa-wrench text-purple-600 text-[10px]"></i> อะไหล่: <strong>${partsCount}</strong> ชิ้น
+                            </span>
+                            <span class="text-xs font-bold text-purple-600 group-hover:translate-x-1 transition-transform flex items-center gap-1">
+                                ดูอะไหล่ <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                            </span>
+                            ` : `
+                            <span class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-xl">
+                                <i class="fa-solid fa-circle-minus text-slate-300 text-[10px]"></i> ยังไม่มีอะไหล่
+                            </span>
+                            <span class="text-xs font-bold text-slate-400 group-hover:text-purple-600 transition-colors flex items-center gap-1">
+                                ผูกอะไหล่ <i class="fa-solid fa-plus text-[10px]"></i>
+                            </span>
+                            `}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function openMachineMappingDetail(machineId) {
+            const m = (db && Array.isArray(db.machines)) ? db.machines.find(x => String(x.id).trim() === String(machineId).trim()) : null;
+            if (!m) return;
+
+            currentSelectedMappingMachineId = String(machineId).trim();
+
+            const machinesView = document.getElementById('mappingMachinesView');
+            const detailView = document.getElementById('mappingDetailView');
+            if (machinesView) machinesView.classList.add('hidden');
+            if (detailView) detailView.classList.remove('hidden');
+
+            // เซ็ตข้อมูล Banner
+            const breadcrumbEl = document.getElementById('mdBreadcrumbName');
+            const bannerIdEl = document.getElementById('mdBannerId');
+            const bannerNameEl = document.getElementById('mdBannerName');
+            const bannerUnitEl = document.getElementById('mdBannerUnit');
+            const bannerGroupEl = document.getElementById('mdBannerGroup');
+            const bannerStorageEl = document.getElementById('mdBannerStorage');
+            const bannerImgEl = document.getElementById('mdBannerImage');
+
+            if (breadcrumbEl) breadcrumbEl.innerText = `[${m.id}] ${m.name}`;
+            if (bannerIdEl) bannerIdEl.innerText = m.id;
+            if (bannerNameEl) bannerNameEl.innerText = m.name;
+            if (bannerUnitEl) bannerUnitEl.innerText = 'หน่วย: ' + (m.unit || 'เครื่อง');
+            if (bannerGroupEl) bannerGroupEl.innerText = m.group || '-';
+            if (bannerStorageEl) bannerStorageEl.innerText = m.storage || '-';
+            if (bannerImgEl) {
+                bannerImgEl.src = formatImageUrl(m.image_url, 400);
+                bannerImgEl.onerror = () => handleImgError(bannerImgEl, m.image_url);
+            }
+
+            // ล้างช่องค้นหาอะไหล่ในเครื่อง
+            const searchPartInput = document.getElementById('searchMappedPartInCurrentMachine');
+            if (searchPartInput) searchPartInput.value = '';
+
+            renderCurrentMachinePartsTable();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function backToMappingMachinesView() {
+            currentSelectedMappingMachineId = null;
+            const machinesView = document.getElementById('mappingMachinesView');
+            const detailView = document.getElementById('mappingDetailView');
+            if (machinesView) machinesView.classList.remove('hidden');
+            if (detailView) detailView.classList.add('hidden');
+
+            renderMappingTable();
+        }
+
+        function renderCurrentMachinePartsTable() {
+            if (!currentSelectedMappingMachineId) return;
+
+            const tbody = document.getElementById('currentMachinePartsTableBody');
+            const countBadge = document.getElementById('mdBannerPartsCount');
+            const countEl = document.getElementById('countCurrentMachineParts');
+            const searchInput = document.getElementById('searchMappedPartInCurrentMachine');
+            if (!tbody) return;
+
+            const mid = currentSelectedMappingMachineId;
+            const mappings = (db && Array.isArray(db.mappings)) ? db.mappings.filter(m => String(m.machine_id).trim() === mid) : [];
+
+            if (countBadge) countBadge.innerText = mappings.length;
+
+            // ค้นหาสินค้าที่ผูกอยู่
+            const query = (searchInput ? searchInput.value.toLowerCase().trim() : '');
+            const keywords = query.split(/\s+/).filter(k => k.length > 0);
+
+            const productsMap = new Map();
+            if (db && Array.isArray(db.products)) {
+                db.products.forEach(p => productsMap.set(String(p.id).trim(), p));
+            }
+
+            const mappedList = mappings.map(m => {
+                const pid = String(m.product_id).trim();
+                const p = productsMap.get(pid) || {
+                    id: pid,
+                    name: 'ไม่พบชื่อสินค้า',
+                    category: '-',
+                    stock: 0,
+                    price_a: 0,
+                    image_url: ''
+                };
+                return {
+                    mapping: m,
+                    product: p
+                };
+            });
+
+            const filtered = mappedList.filter(item => {
+                const p = item.product;
+                const text = `${String(p.id).toLowerCase()} ${String(p.name || '').toLowerCase()} ${String(p.category || '').toLowerCase()}`;
+                return keywords.length === 0 || keywords.every(kw => text.includes(kw));
+            });
+
+            if (countEl) countEl.innerText = filtered.length;
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="7" class="py-12 text-center text-gray-400">
+                            <i class="fa-solid fa-wrench text-4xl mb-3 text-purple-200 block"></i>
+                            <p class="text-sm font-bold text-slate-700">${mappings.length === 0 ? 'ยังไม่มีอะไหล่ที่ผูกกับเครื่องจักรนี้' : 'ไม่พบอะไหล่ที่ตรงกับคำค้นหา'}</p>
+                            ${mappings.length === 0 ? `
+                            <button type="button" onclick="openAddPartToCurrentMachineModal()" class="mt-3 inline-flex items-center gap-1.5 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs transition shadow-md shadow-purple-600/20">
+                                <i class="fa-solid fa-plus"></i> ผูกอะไหล่ชิ้นแรกให้กับเครื่องนี้
+                            </button>
+                            ` : ''}
+                        </td>
                     </tr>
                 `;
-                tbody.insertAdjacentHTML('beforeend', tr);
-            });
+                return;
+            }
+
+            tbody.innerHTML = filtered.map((item, idx) => {
+                const p = item.product;
+                const stockNum = parseFloat(p.stock) || 0;
+                const stockBadgeClass = stockNum > 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-600 border-red-200';
+                const priceVal = parseFloat(String(p.price_a).replace(/,/g, '')) || 0;
+                const priceFormatted = priceVal.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                const imgSource = formatImageUrl(p.image_url, 150);
+
+                return `
+                    <tr class="hover:bg-purple-50/30 transition-colors">
+                        <td class="py-3.5 px-4 text-center font-medium text-slate-500">${idx + 1}</td>
+                        <td class="py-3.5 px-4 text-center">
+                            <div class="w-12 h-12 rounded-xl bg-slate-100 p-1 flex items-center justify-center overflow-hidden mx-auto border border-gray-150 cursor-zoom-in" onclick="openImageLightbox('${escapeForJS(p.image_url || '')}', '${escapeForJS(p.name)}')">
+                                <img src="${escapeHTML(imgSource)}" alt="${escapeHTML(p.name)}" class="max-w-full max-h-full object-contain rounded" referrerpolicy="no-referrer" onerror="handleImgError(this, '${escapeForJS(p.image_url || '')}')">
+                            </div>
+                        </td>
+                        <td class="py-3.5 px-4">
+                            <span class="font-mono font-bold text-blue-600 text-sm bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">${escapeHTML(p.id)}</span>
+                        </td>
+                        <td class="py-3.5 px-4">
+                            <div class="font-bold text-slate-800 text-sm">${escapeHTML(p.name)}</div>
+                            <div class="text-xs text-slate-400 mt-0.5">${escapeHTML(p.category || '-')}</div>
+                        </td>
+                        <td class="py-3.5 px-4 text-center">
+                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${stockBadgeClass}">
+                                ${stockNum} ${escapeHTML(p.unit || 'ชิ้น')}
+                            </span>
+                        </td>
+                        <td class="py-3.5 px-4 text-right font-bold text-slate-700">
+                            ฿${priceFormatted}
+                        </td>
+                        <td class="py-3.5 px-4 text-center">
+                            <button type="button" onclick="requestDeleteMapping('${escapeForJS(p.id)}', '${escapeForJS(mid)}')" class="inline-flex items-center gap-1 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-xl text-xs font-bold transition shadow-sm hover:shadow" title="ยกเลิกการจับคู่">
+                                <i class="fa-solid fa-unlink"></i> ยกเลิก
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // ================= Quick Add Part to Machine Modal =================
+
+        function openAddPartToCurrentMachineModal() {
+            if (!currentSelectedMappingMachineId) return;
+            const m = (db && Array.isArray(db.machines)) ? db.machines.find(x => String(x.id).trim() === currentSelectedMappingMachineId) : null;
+            if (!m) return;
+
+            const modal = document.getElementById('quickAddPartModal');
+            const titleEl = document.getElementById('quickAddModalMachineName');
+            const searchInput = document.getElementById('searchQuickAddPartInput');
+            if (!modal) return;
+
+            if (titleEl) titleEl.innerText = `[${m.id}] ${m.name}`;
+            if (searchInput) searchInput.value = '';
+
+            renderQuickAddPartList();
+
+            modal.classList.remove('hidden');
+            document.body.style.overflow = 'hidden';
+        }
+
+        function closeQuickAddPartModal() {
+            const modal = document.getElementById('quickAddPartModal');
+            if (modal) modal.classList.add('hidden');
+            document.body.style.overflow = '';
+        }
+
+        function renderQuickAddPartList() {
+            if (!currentSelectedMappingMachineId) return;
+
+            const container = document.getElementById('quickAddPartListContainer');
+            const searchInput = document.getElementById('searchQuickAddPartInput');
+            if (!container) return;
+
+            const mid = currentSelectedMappingMachineId;
+            const mappedPids = new Set(
+                (db && Array.isArray(db.mappings)) ? db.mappings.filter(m => String(m.machine_id).trim() === mid).map(m => String(m.product_id).trim()) : []
+            );
+
+            const products = (db && Array.isArray(db.products)) ? db.products : [];
+            // อะไหล่ที่ยังไม่ได้ผูกกับเครื่องนี้
+            const availableProducts = products.filter(p => !mappedPids.has(String(p.id).trim()));
+
+            const query = (searchInput ? searchInput.value.toLowerCase().trim() : '');
+            const keywords = query.split(/\s+/).filter(k => k.length > 0);
+
+            const filtered = availableProducts.filter(p => {
+                const text = `${String(p.id).toLowerCase()} ${String(p.name || '').toLowerCase()} ${String(p.category || '').toLowerCase()}`;
+                return keywords.length === 0 || keywords.every(kw => text.includes(kw));
+            }).slice(0, 50); // แสดงไม่เกิน 50 รายการเพื่อความเร็ว
+
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="py-10 text-center text-gray-400">
+                        <i class="fa-solid fa-box-open text-3xl mb-2 text-slate-300 block"></i>
+                        <p class="text-sm font-medium text-slate-600">ไม่พบอะไหล่ที่สามารถผูกได้</p>
+                        <p class="text-xs text-slate-400 mt-0.5">อะไหล่อาจถูกผูกครบแล้ว หรือไม่ตรงกับคำค้นหา</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = filtered.map(p => {
+                const stockNum = parseFloat(p.stock) || 0;
+                const stockBadgeClass = stockNum > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600';
+                const imgSource = formatImageUrl(p.image_url, 150);
+
+                return `
+                    <div class="flex items-center justify-between gap-3 p-3 bg-slate-50 hover:bg-purple-50/60 border border-gray-200 hover:border-purple-300 rounded-2xl transition shadow-xs">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <div class="w-11 h-11 rounded-xl bg-white border border-gray-150 p-1 flex items-center justify-center flex-shrink-0">
+                                <img src="${escapeHTML(imgSource)}" alt="${escapeHTML(p.name)}" class="max-w-full max-h-full object-contain rounded" referrerpolicy="no-referrer" onerror="handleImgError(this, '${escapeForJS(p.image_url || '')}')">
+                            </div>
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2">
+                                    <span class="font-mono font-bold text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md">${escapeHTML(p.id)}</span>
+                                    <span class="text-[11px] font-bold px-2 py-0.2 rounded-md ${stockBadgeClass}">คงเหลือ: ${stockNum}</span>
+                                </div>
+                                <h5 class="text-xs sm:text-sm font-bold text-slate-800 truncate mt-0.5" title="${escapeHTML(p.name)}">${escapeHTML(p.name)}</h5>
+                            </div>
+                        </div>
+
+                        <button type="button" onclick="quickLinkPartToMachine('${escapeForJS(p.id)}')" class="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs transition flex items-center gap-1.5 flex-shrink-0 shadow-sm hover:shadow">
+                            <i class="fa-solid fa-plus"></i> ผูกรายการนี้
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function quickLinkPartToMachine(productId) {
+            if (!currentSelectedMappingMachineId) return;
+            const mid = currentSelectedMappingMachineId;
+            const pid = String(productId).trim();
+
+            showLoading('กำลังผูกอะไหล่กับเครื่องจักร...');
+            try {
+                let res;
+                if (typeof callAppsScript === 'function') {
+                    res = await callAppsScript('addMapping', { machine_id: mid, product_ids: [pid] });
+                } else {
+                    const fetchRes = await fetch(API_URL, {
+                        method: 'POST',
+                        body: JSON.stringify({ action: 'addMapping', payload: { machine_id: mid, product_ids: [pid] } })
+                    });
+                    res = await fetchRes.json();
+                }
+
+                hideLoading();
+
+                // อัปเดตข้อมูลในเครื่องทันที
+                if (db && Array.isArray(db.mappings)) {
+                    if (!db.mappings.some(m => String(m.machine_id).trim() === mid && String(m.product_id).trim() === pid)) {
+                        db.mappings.push({ machine_id: mid, product_id: pid });
+                    }
+                }
+
+                showToast('ผูกอะไหล่กับเครื่องจักรเรียบร้อยแล้ว', 'success');
+                renderCurrentMachinePartsTable();
+                renderQuickAddPartList();
+            } catch (err) {
+                hideLoading();
+                console.error(err);
+                showToast('เกิดข้อผิดพลาดในการผูกอะไหล่: ' + (err.message || ''), 'error');
+            }
         }
 
         // ฟังก์ชันลบข้อมูลระบบพร้อมปิด loading และอัปเดตหน้าจอทันที
@@ -2156,7 +2539,14 @@
 
 
         // ===== Manual Management System (ระบบจัดการคู่มือ) =====
-        
+
+        const DEFAULT_MANUAL_TOPICS = [
+            'รายการตั้งค่าพารามิเตอร์/parameter list',
+            'คู่มือซ่อมบำรุงรุ่น /Service manual',
+            'คู่มือรายการอะไหล่รุ่น/Parts manual',
+            'คู่มือและการปรับตั้งอื่นๆ'
+        ];
+
         function getManualsData() {
             if (!db || !Array.isArray(db.manuals)) {
                 if (!db) db = {};
@@ -2165,6 +2555,9 @@
                         id: 'MAN-001',
                         title: 'คู่มือการใช้งานระบบเบิกจ่าย (POS)',
                         description: 'คำแนะนำการค้นหารายการเบิก การเลือกสินค้า การกรอกข้อมูลผู้เบิก และการยืนยันการเบิกจ่ายอะไหล่',
+                        machine_id: '',
+                        video_url: '',
+                        files: [],
                         file_url: '',
                         file_type: 'application/pdf',
                         uploaded_at: '2026-07-20'
@@ -2173,6 +2566,9 @@
                         id: 'MAN-002',
                         title: 'คู่มือการจัดการสต็อกและเครื่องจักร',
                         description: 'ขั้นตอนการเพิ่มรายการอะไหล่ เติมสต็อกสินค้า และจับคู่อะไหล่เข้ากับเครื่องจักรในโรงงาน',
+                        machine_id: '',
+                        video_url: '',
+                        files: [],
                         file_url: '',
                         file_type: 'image/png',
                         uploaded_at: '2026-07-20'
@@ -2180,6 +2576,107 @@
                 ];
             }
             return db.manuals;
+        }
+
+        function getManualIconClass(fileType = '') {
+            if (!fileType) return 'fa-solid fa-file-text';
+            const ft = String(fileType).toLowerCase();
+            if (ft.includes('pdf')) return 'fa-solid fa-file-pdf';
+            if (ft.includes('image')) return 'fa-solid fa-file-image';
+            if (ft.includes('video')) return 'fa-solid fa-file-video';
+            return 'fa-solid fa-file-lines';
+        }
+
+        function getYouTubeEmbedUrl(url) {
+            if (!url) return '';
+            try {
+                const trimmed = String(url).trim();
+                const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([^"&?\/\s]{11})/;
+                const match = trimmed.match(regExp);
+                if (match && match[1]) {
+                    const videoId = match[1];
+                    let originParam = '';
+                    try {
+                        if (window.location && window.location.origin && window.location.origin !== 'null' && !window.location.origin.startsWith('file:')) {
+                            originParam = '&origin=' + encodeURIComponent(window.location.origin);
+                        }
+                    } catch (_) {}
+                    return `https://www.youtube.com/embed/${videoId}?rel=0&enablejsapi=1${originParam}`;
+                }
+            } catch (_) {}
+            return url;
+        }
+
+        function renderMachineDetailManuals(m) {
+            const manualsListEl = document.getElementById('mdm_manuals_list');
+            const badgeEl = document.getElementById('mdm_manuals_count_badge');
+            if (!manualsListEl) return;
+
+            const allManuals = getManualsData() || [];
+            const manuals = allManuals.filter(man => {
+                if (!man.machine_id) return false;
+                const mid = String(man.machine_id).trim();
+                return mid === String(m.id).trim() || (m.name && mid === String(m.name).trim());
+            });
+
+            if (badgeEl) badgeEl.innerText = `${manuals.length} รายการ`;
+
+            if (manuals.length === 0) {
+                manualsListEl.innerHTML = `
+                    <div class="p-4 bg-slate-50 border border-dashed border-gray-200 rounded-2xl text-center">
+                        <i class="fa-solid fa-book-open text-2xl text-purple-300 mb-1.5 block"></i>
+                        <p class="text-xs text-gray-500 font-medium">ยังไม่มีคู่มือหรือคลิปวิดีโอที่ผูกกับเครื่องจักรนี้</p>
+                        ${(isLoggedIn && currentUser && (currentUser.role === 'ADMIN' || currentUser.role === 'Manager')) ? `
+                        <button type="button" onclick="closeMachineDetailModal(); openUploadManualModal(null, '${escapeForJS(m.id)}')" class="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold transition shadow-sm">
+                            <i class="fa-solid fa-cloud-arrow-up"></i> เพิ่มคู่มือสำหรับเครื่องนี้
+                        </button>
+                        ` : ''}
+                    </div>
+                `;
+                return;
+            }
+
+            manualsListEl.innerHTML = manuals.map(man => {
+                const hasVideo = !!(man.video_url && String(man.video_url).trim());
+                const files = (Array.isArray(man.files) && man.files.length > 0) ? man.files : (man.file_url ? [{ title: man.title || 'เอกสารคู่มือ', file_url: man.file_url, file_type: man.file_type }] : []);
+
+                let videoBtnHtml = '';
+                if (hasVideo) {
+                    videoBtnHtml = `
+                        <button type="button" onclick="closeMachineDetailModal(); viewManual('${escapeForJS(man.id)}', 'video');" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-xl text-xs font-bold transition shadow-sm hover:-translate-y-0.5">
+                            <i class="fa-brands fa-youtube text-red-600 text-sm"></i> ดูคลิป VDO
+                        </button>
+                    `;
+                }
+
+                let filesHtml = files.map((f, fIdx) => `
+                    <button type="button" onclick="closeMachineDetailModal(); viewManual('${escapeForJS(man.id)}', ${fIdx});" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-semibold transition hover:-translate-y-0.5" title="${escapeHTML(f.title || 'ดูคู่มือ')}">
+                        <i class="${getManualIconClass(f.file_type)} text-purple-600"></i>
+                        <span class="truncate max-w-[150px]">${escapeHTML(f.title || ('เอกสาร ' + (fIdx + 1)))}</span>
+                    </button>
+                `).join('');
+
+                return `
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 shadow-sm hover:border-purple-300 transition">
+                        <div class="flex items-start justify-between gap-3 mb-2">
+                            <div>
+                                <h4 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                    <i class="fa-solid fa-book-open text-purple-600 text-xs"></i>
+                                    <span>${escapeHTML(man.title)}</span>
+                                </h4>
+                                ${man.description ? `<p class="text-xs text-slate-500 mt-0.5 line-clamp-2">${escapeHTML(man.description)}</p>` : ''}
+                            </div>
+                            <button type="button" onclick="closeMachineDetailModal(); viewManual('${escapeForJS(man.id)}');" class="text-xs font-semibold text-purple-600 hover:text-purple-800 flex items-center gap-1 flex-shrink-0 bg-white px-2.5 py-1 rounded-lg border border-purple-100 shadow-sm">
+                                เปิดดูทั้งหมด <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                            </button>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-slate-200/80">
+                            ${videoBtnHtml}
+                            ${filesHtml}
+                        </div>
+                    </div>
+                `;
+            }).join('');
         }
 
         function initManualView() {
@@ -2205,28 +2702,51 @@
                 return;
             }
 
-            tbody.innerHTML = manuals.map((m, idx) => `
-                <tr class="hover:bg-slate-50/80 transition-colors">
-                    <td class="py-3.5 px-4 text-center font-medium text-slate-500">${idx + 1}</td>
-                    <td class="py-3.5 px-4 font-semibold text-slate-800">
-                        <div class="flex items-center gap-2">
-                            <i class="${getManualIconClass(m.file_type)} text-indigo-600"></i>
-                            <span>${escapeHTML(m.title)}</span>
-                        </div>
-                    </td>
-                    <td class="py-3.5 px-4 text-slate-600 text-xs leading-relaxed">${escapeHTML(m.description || '-')}</td>
-                    <td class="py-3.5 px-4 text-center">
-                        <div class="flex items-center justify-center gap-2">
-                            <button onclick="viewManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 font-semibold rounded-lg text-xs transition border border-purple-200">
-                                <i class="fa-solid fa-eye text-xs"></i> ดูคู่มือ
-                            </button>
-                            <button onclick="downloadManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-lg text-xs transition border border-indigo-200">
-                                <i class="fa-solid fa-download text-xs"></i> ดาวน์โหลด
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-            `).join('');
+            const machinesMap = new Map();
+            if (db && Array.isArray(db.machines)) {
+                db.machines.forEach(m => machinesMap.set(String(m.id).trim(), m.name));
+            }
+
+            tbody.innerHTML = manuals.map((m, idx) => {
+                let machineBadge = '';
+                if (m.machine_id) {
+                    const mName = machinesMap.get(String(m.machine_id).trim()) || m.machine_id;
+                    machineBadge = `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md"><i class="fa-solid fa-industry text-[10px]"></i> ${escapeHTML(mName)}</span>`;
+                }
+
+                let videoBadge = (m.video_url && String(m.video_url).trim()) ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md"><i class="fa-brands fa-youtube text-[10px]"></i> VDO</span>` : '';
+                
+                const filesCount = (Array.isArray(m.files) && m.files.length > 0) ? m.files.length : (m.file_url ? 1 : 0);
+                let filesBadge = `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md"><i class="fa-solid fa-paperclip text-[10px]"></i> ${filesCount} ไฟล์</span>`;
+
+                return `
+                    <tr class="hover:bg-slate-50/80 transition-colors">
+                        <td class="py-3.5 px-4 text-center font-medium text-slate-500">${idx + 1}</td>
+                        <td class="py-3.5 px-4">
+                            <div class="font-semibold text-slate-800 flex items-center gap-2">
+                                <i class="${getManualIconClass(m.file_type)} text-indigo-600"></i>
+                                <span>${escapeHTML(m.title)}</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                ${machineBadge}
+                                ${videoBadge}
+                                ${filesBadge}
+                            </div>
+                        </td>
+                        <td class="py-3.5 px-4 text-slate-600 text-xs leading-relaxed">${escapeHTML(m.description || '-')}</td>
+                        <td class="py-3.5 px-4 text-center">
+                            <div class="flex items-center justify-center gap-2">
+                                <button onclick="viewManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 font-semibold rounded-lg text-xs transition border border-purple-200">
+                                    <i class="fa-solid fa-eye text-xs"></i> ดูคู่มือ
+                                </button>
+                                <button onclick="downloadManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-lg text-xs transition border border-indigo-200">
+                                    <i class="fa-solid fa-download text-xs"></i> ดาวน์โหลด
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         function filterPublicManualsTable() {
@@ -2236,10 +2756,17 @@
                 renderPublicManualsTable(manuals);
                 return;
             }
-            const filtered = manuals.filter(m => 
-                (m.title && m.title.toLowerCase().includes(query)) ||
-                (m.description && m.description.toLowerCase().includes(query))
-            );
+            const machinesMap = new Map();
+            if (db && Array.isArray(db.machines)) {
+                db.machines.forEach(m => machinesMap.set(String(m.id).trim(), (m.name || '').toLowerCase()));
+            }
+            const filtered = manuals.filter(m => {
+                const mName = (m.machine_id ? machinesMap.get(String(m.machine_id).trim()) : '') || '';
+                return (m.title && m.title.toLowerCase().includes(query)) ||
+                    (m.description && m.description.toLowerCase().includes(query)) ||
+                    (m.machine_id && String(m.machine_id).toLowerCase().includes(query)) ||
+                    mName.includes(query);
+            });
             renderPublicManualsTable(filtered);
         }
 
@@ -2267,38 +2794,61 @@
                 return;
             }
 
-            tbody.innerHTML = manuals.map((m, idx) => `
-                <tr class="hover:bg-purple-50/40 transition-colors">
-                    <td class="py-3.5 px-4 text-center font-medium text-slate-500">${idx + 1}</td>
-                    <td class="py-3.5 px-4 font-semibold text-slate-800">
-                        <div class="flex items-center gap-2">
-                            <i class="${getManualIconClass(m.file_type)} text-purple-600"></i>
-                            <span>${escapeHTML(m.title)}</span>
-                        </div>
-                    </td>
-                    <td class="py-3.5 px-4 text-slate-600 text-xs leading-relaxed">${escapeHTML(m.description || '-')}</td>
-                    <td class="py-3.5 px-4 text-center">
-                        <div class="flex items-center justify-center gap-2">
-                            <button onclick="viewManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 font-semibold rounded-lg text-xs transition border border-purple-200">
-                                <i class="fa-solid fa-eye text-xs"></i> ดูคู่มือ
+            const machinesMap = new Map();
+            if (db && Array.isArray(db.machines)) {
+                db.machines.forEach(m => machinesMap.set(String(m.id).trim(), m.name));
+            }
+
+            tbody.innerHTML = manuals.map((m, idx) => {
+                let machineBadge = '';
+                if (m.machine_id) {
+                    const mName = machinesMap.get(String(m.machine_id).trim()) || m.machine_id;
+                    machineBadge = `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md"><i class="fa-solid fa-industry text-[10px]"></i> ${escapeHTML(mName)}</span>`;
+                }
+
+                let videoBadge = (m.video_url && String(m.video_url).trim()) ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md"><i class="fa-brands fa-youtube text-[10px]"></i> VDO</span>` : '';
+                
+                const filesCount = (Array.isArray(m.files) && m.files.length > 0) ? m.files.length : (m.file_url ? 1 : 0);
+                let filesBadge = `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md"><i class="fa-solid fa-paperclip text-[10px]"></i> ${filesCount} ไฟล์</span>`;
+
+                return `
+                    <tr class="hover:bg-purple-50/40 transition-colors">
+                        <td class="py-3.5 px-4 text-center font-medium text-slate-500">${idx + 1}</td>
+                        <td class="py-3.5 px-4">
+                            <div class="font-semibold text-slate-800 flex items-center gap-2">
+                                <i class="${getManualIconClass(m.file_type)} text-purple-600"></i>
+                                <span>${escapeHTML(m.title)}</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                ${machineBadge}
+                                ${videoBadge}
+                                ${filesBadge}
+                            </div>
+                        </td>
+                        <td class="py-3.5 px-4 text-slate-600 text-xs leading-relaxed">${escapeHTML(m.description || '-')}</td>
+                        <td class="py-3.5 px-4 text-center">
+                            <div class="flex items-center justify-center gap-2">
+                                <button onclick="viewManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 font-semibold rounded-lg text-xs transition border border-purple-200">
+                                    <i class="fa-solid fa-eye text-xs"></i> ดูคู่มือ
+                                </button>
+                                <button onclick="downloadManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-lg text-xs transition border border-indigo-200">
+                                    <i class="fa-solid fa-download text-xs"></i> ดาวน์โหลด
+                                </button>
+                            </div>
+                        </td>
+                        <td class="py-3.5 px-4 text-center">
+                            <button onclick="editManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 font-semibold rounded-lg text-xs transition border border-amber-200">
+                                <i class="fa-solid fa-pen-to-square text-xs"></i> แก้ไขคู่มือ
                             </button>
-                            <button onclick="downloadManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-lg text-xs transition border border-indigo-200">
-                                <i class="fa-solid fa-download text-xs"></i> ดาวน์โหลด
+                        </td>
+                        <td class="py-3.5 px-4 text-center">
+                            <button onclick="deleteManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 font-semibold rounded-lg text-xs transition border border-red-200">
+                                <i class="fa-solid fa-trash-can text-xs"></i> ลบ
                             </button>
-                        </div>
-                    </td>
-                    <td class="py-3.5 px-4 text-center">
-                        <button onclick="editManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 font-semibold rounded-lg text-xs transition border border-amber-200">
-                            <i class="fa-solid fa-pen-to-square text-xs"></i> แก้ไขคู่มือ
-                        </button>
-                    </td>
-                    <td class="py-3.5 px-4 text-center">
-                        <button onclick="deleteManual('${escapeHTML(m.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 font-semibold rounded-lg text-xs transition border border-red-200">
-                            <i class="fa-solid fa-trash-can text-xs"></i> ลบ
-                        </button>
-                    </td>
-                </tr>
-            `).join('');
+                        </td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         function filterManageManualsTable() {
@@ -2308,32 +2858,97 @@
                 renderManageManualsTable(manuals);
                 return;
             }
-            const filtered = manuals.filter(m => 
-                (m.title && m.title.toLowerCase().includes(query)) ||
-                (m.description && m.description.toLowerCase().includes(query))
-            );
+            const machinesMap = new Map();
+            if (db && Array.isArray(db.machines)) {
+                db.machines.forEach(m => machinesMap.set(String(m.id).trim(), (m.name || '').toLowerCase()));
+            }
+            const filtered = manuals.filter(m => {
+                const mName = (m.machine_id ? machinesMap.get(String(m.machine_id).trim()) : '') || '';
+                return (m.title && m.title.toLowerCase().includes(query)) ||
+                    (m.description && m.description.toLowerCase().includes(query)) ||
+                    (m.machine_id && String(m.machine_id).toLowerCase().includes(query)) ||
+                    mName.includes(query);
+            });
             renderManageManualsTable(filtered);
         }
 
-        function getManualIconClass(fileType = '') {
-            if (!fileType) return 'fa-solid fa-file-text';
-            if (fileType.includes('pdf')) return 'fa-solid fa-file-pdf';
-            if (fileType.includes('image')) return 'fa-solid fa-file-image';
-            return 'fa-solid fa-file';
+        function addManualFileRow(presetTitle = '', existingData = null) {
+            const container = document.getElementById('manual_files_container');
+            if (!container) return;
+
+            const rowId = 'file_row_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+            const titleVal = presetTitle || (existingData && existingData.title) || '';
+            const hasExisting = existingData && existingData.file_url;
+
+            const div = document.createElement('div');
+            div.id = rowId;
+            div.className = 'manual-file-row bg-slate-50 border border-gray-200 hover:border-purple-300 rounded-2xl p-3.5 transition shadow-sm';
+            if (hasExisting) {
+                div.dataset.existingUrl = existingData.file_url;
+                div.dataset.existingType = existingData.file_type || '';
+                div.dataset.existingName = existingData.file_name || existingData.title || '';
+            }
+
+            div.innerHTML = `
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <div class="flex-1">
+                        <input type="text" class="manual-file-title w-full text-xs sm:text-sm font-bold text-slate-800 bg-white border border-gray-200 focus:border-purple-500 rounded-xl px-3 py-1.5 focus:outline-none transition" value="${escapeHTML(titleVal)}" placeholder="หัวข้อไฟล์ เช่น คู่มือซ่อมบำรุง / Service manual">
+                    </div>
+                    <button type="button" onclick="removeManualFileRow('${rowId}')" class="text-gray-400 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition flex-shrink-0" title="ลบหัวข้อนี้">
+                        <i class="fa-solid fa-trash-can text-sm"></i>
+                    </button>
+                </div>
+                <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div class="flex-1">
+                        <input type="file" accept="image/*,.pdf,application/pdf" class="manual-file-input w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-purple-100 file:text-purple-700 hover:file:bg-purple-200 transition cursor-pointer border border-gray-200 rounded-xl bg-white">
+                    </div>
+                    ${hasExisting ? `
+                    <div class="existing-file-badge flex items-center gap-1.5 px-2.5 py-1 bg-purple-100/70 border border-purple-200 rounded-xl text-[11px] text-purple-800 flex-shrink-0">
+                        <i class="fa-solid fa-paperclip text-purple-600"></i>
+                        <span class="truncate max-w-[140px] font-medium" title="${escapeHTML(existingData.file_name || existingData.title || 'ไฟล์เดิม')}">${escapeHTML(existingData.file_name || existingData.title || 'ไฟล์เดิม')}</span>
+                        <button type="button" onclick="clearExistingFileFromRow('${rowId}')" class="text-purple-600 hover:text-red-600 ml-1" title="ลบไฟล์เดิม"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    ` : ''}
+                </div>
+            `;
+
+            container.appendChild(div);
         }
 
-        function openUploadManualModal(manualId = null) {
+        function removeManualFileRow(rowId) {
+            const el = document.getElementById(rowId);
+            if (el) el.remove();
+        }
+
+        function clearExistingFileFromRow(rowId) {
+            const el = document.getElementById(rowId);
+            if (el) {
+                delete el.dataset.existingUrl;
+                delete el.dataset.existingType;
+                delete el.dataset.existingName;
+                const badge = el.querySelector('.existing-file-badge');
+                if (badge) badge.remove();
+            }
+        }
+
+        function openUploadManualModal(manualId = null, preselectedMachineId = null) {
             const modal = document.getElementById('uploadManualModal');
             const titleEl = document.getElementById('uploadManualModalTitle');
             const form = document.getElementById('formManual');
+            const machineSelect = document.getElementById('manual_machine_id_input');
+            const filesContainer = document.getElementById('manual_files_container');
             if (!modal || !form) return;
 
             form.reset();
             document.getElementById('manual_id_input').value = '';
-            document.getElementById('manual_existing_file_url').value = '';
-            document.getElementById('manual_existing_file_type').value = '';
-            document.getElementById('manual_current_file_preview').classList.add('hidden');
-            document.getElementById('manual_file_required_star').style.display = 'inline';
+            if (filesContainer) filesContainer.innerHTML = '';
+
+            // Populate machines dropdown
+            if (machineSelect) {
+                const machines = (db && Array.isArray(db.machines)) ? db.machines : [];
+                machineSelect.innerHTML = '<option value="">-- ไม่ผูกกับเครื่องจักร (คู่มือทั่วไป) --</option>' +
+                    machines.map(m => `<option value="${escapeHTML(m.id)}">[${escapeHTML(m.id)}] ${escapeHTML(m.name)}</option>`).join('');
+            }
 
             if (manualId) {
                 const manual = getManualsData().find(m => String(m.id) === String(manualId));
@@ -2342,16 +2957,35 @@
                     document.getElementById('manual_id_input').value = manual.id;
                     document.getElementById('manual_title_input').value = manual.title || '';
                     document.getElementById('manual_desc_input').value = manual.description || '';
-                    document.getElementById('manual_existing_file_url').value = manual.file_url || '';
-                    document.getElementById('manual_existing_file_type').value = manual.file_type || '';
+                    document.getElementById('manual_video_url_input').value = manual.video_url || '';
                     
-                    if (manual.file_url) {
-                        document.getElementById('manual_current_file_preview').classList.remove('hidden');
-                        document.getElementById('manual_file_required_star').style.display = 'none';
+                    if (machineSelect) {
+                        machineSelect.value = manual.machine_id || '';
+                    }
+
+                    // Load files
+                    if (Array.isArray(manual.files) && manual.files.length > 0) {
+                        manual.files.forEach(f => {
+                            addManualFileRow(f.title, f);
+                        });
+                    } else if (manual.file_url) {
+                        addManualFileRow(manual.title || 'เอกสารคู่มือ', {
+                            title: manual.title || 'เอกสารคู่มือ',
+                            file_url: manual.file_url,
+                            file_type: manual.file_type,
+                            file_name: manual.title || 'ไฟล์เอกสาร'
+                        });
+                    } else {
+                        DEFAULT_MANUAL_TOPICS.forEach(topic => addManualFileRow(topic));
                     }
                 }
             } else {
                 titleEl.innerHTML = `<i class="fa-solid fa-cloud-arrow-up text-purple-600 mr-2"></i>อัพโหลดคู่มือ`;
+                if (preselectedMachineId && machineSelect) {
+                    machineSelect.value = preselectedMachineId;
+                }
+                // Preload standard default topics from mockup
+                DEFAULT_MANUAL_TOPICS.forEach(topic => addManualFileRow(topic));
             }
 
             modal.classList.remove('hidden');
@@ -2373,110 +3007,77 @@
             const manualId = document.getElementById('manual_id_input').value;
             const title = document.getElementById('manual_title_input').value.trim();
             const description = document.getElementById('manual_desc_input').value.trim();
-            const fileInput = document.getElementById('manual_file_input');
-            let existingUrl = document.getElementById('manual_existing_file_url').value;
-            let existingType = document.getElementById('manual_existing_file_type').value;
+            const machineId = document.getElementById('manual_machine_id_input')?.value || '';
+            const videoUrl = document.getElementById('manual_video_url_input')?.value.trim() || '';
 
             if (!title) {
-                showToast("กรุณากรอกชื่อคู่มือ", "warning");
+                showToast("กรุณากรอกชื่อกลุ่มคู่มือ", "warning");
                 return;
             }
 
-            let fileUrl = existingUrl;
-            let fileType = existingType;
+            const rowElements = document.querySelectorAll('#manual_files_container .manual-file-row');
+            const processedFiles = [];
 
             showLoading(manualId ? 'กำลังบันทึกการแก้ไขคู่มือ...' : 'กำลังอัพโหลดคู่มือ...');
 
             try {
-                if (fileInput && fileInput.files && fileInput.files[0]) {
-                    const file = fileInput.files[0];
-                    fileType = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png');
-                    
-                    // Convert file to Base64 data URL
-                    fileUrl = await new Promise((resolve, reject) => {
-                        const reader = new FileReader();
-                        reader.onload = () => resolve(reader.result);
-                        reader.onerror = error => reject(error);
-                        reader.readAsDataURL(file);
-                    });
+                for (const row of rowElements) {
+                    const titleInput = row.querySelector('.manual-file-title');
+                    const fileInput = row.querySelector('.manual-file-input');
+                    const rowTitle = (titleInput ? titleInput.value.trim() : '') || 'เอกสารคู่มือ';
+
+                    let fileUrl = row.dataset.existingUrl || '';
+                    let fileType = row.dataset.existingType || '';
+                    let fileName = row.dataset.existingName || rowTitle;
+
+                    if (fileInput && fileInput.files && fileInput.files[0]) {
+                        const file = fileInput.files[0];
+                        fileType = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png');
+                        fileName = file.name;
+                        fileUrl = await new Promise((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () => resolve(reader.result);
+                            reader.onerror = err => reject(err);
+                            reader.readAsDataURL(file);
+                        });
+                    }
+
+                    if (fileUrl) {
+                        processedFiles.push({
+                            title: rowTitle,
+                            file_url: fileUrl,
+                            file_type: fileType,
+                            file_name: fileName
+                        });
+                    }
                 }
 
-                if (!fileUrl && !manualId) {
+                if (processedFiles.length === 0 && !videoUrl) {
                     hideLoading();
-                    showToast("กรุณาเลือกไฟล์คู่มือ (ภาพ หรือ PDF)", "warning");
+                    showToast("กรุณาเลือกไฟล์คู่มืออย่างน้อย 1 ไฟล์ หรือระบุลิงก์วิดีโอ", "warning");
                     return;
                 }
 
-                const manuals = getManualsData();
-                let targetId = manualId;
+                let targetId = manualId || ('MAN-' + String(Date.now()).slice(-6));
+                const payload = {
+                    id: targetId,
+                    title: title,
+                    description: description,
+                    machine_id: machineId,
+                    video_url: videoUrl,
+                    files: processedFiles,
+                    file_url: processedFiles.length > 0 ? processedFiles[0].file_url : '',
+                    file_type: processedFiles.length > 0 ? processedFiles[0].file_type : 'application/pdf'
+                };
 
-                if (manualId) {
-                    const idx = manuals.findIndex(m => String(m.id) === String(manualId));
-                    if (idx !== -1) {
-                        manuals[idx].title = title;
-                        manuals[idx].description = description;
-                        manuals[idx].file_url = fileUrl;
-                        manuals[idx].file_type = fileType;
-                        manuals[idx].updated_at = new Date().toISOString().split('T')[0];
-                    }
+                // Call direct Firebase / Apps Script handler
+                if (typeof callAppsScript === 'function') {
+                    await callAppsScript(manualId ? 'editManual' : 'addManual', payload);
                 } else {
-                    targetId = 'MAN-' + String(Date.now()).slice(-6);
-                    manuals.push({
-                        id: targetId,
-                        title: title,
-                        description: description,
-                        file_url: fileUrl,
-                        file_type: fileType,
-                        uploaded_at: new Date().toISOString().split('T')[0]
+                    await fetch(API_URL, {
+                        method: 'POST',
+                        body: JSON.stringify({ action: manualId ? 'editManual' : 'addManual', payload: payload })
                     });
-                }
-
-                db.manuals = manuals;
-                
-                // Cache to localStorage
-                try {
-                    const raw = localStorage.getItem(LS_CACHE_KEY);
-                    let cacheObj = raw ? JSON.parse(raw) : { ts: Date.now(), data: db };
-                    cacheObj.data = db;
-                    cacheObj.ts = Date.now();
-                    localStorage.setItem(LS_CACHE_KEY, JSON.stringify(cacheObj));
-                } catch (_) {}
-
-                // Send to backend API if available
-                if (typeof API_URL !== 'undefined' && API_URL) {
-                    try {
-                        const res = await fetch(API_URL, {
-                            method: 'POST',
-                            body: JSON.stringify({
-                                action: manualId ? 'editManual' : 'addManual',
-                                payload: {
-                                    id: targetId,
-                                    title: title,
-                                    description: description,
-                                    file_url: fileUrl,
-                                    file_type: fileType
-                                }
-                            })
-                        });
-                        const resJson = await res.json();
-                        if (resJson && resJson.data && resJson.data.file_url) {
-                            const driveUrl = resJson.data.file_url;
-                            const targetManual = db.manuals.find(m => String(m.id) === String(targetId));
-                            if (targetManual) {
-                                targetManual.file_url = driveUrl;
-                                // Save updated cache with Drive URL
-                                try {
-                                    const raw = localStorage.getItem(LS_CACHE_KEY);
-                                    let cacheObj = raw ? JSON.parse(raw) : { ts: Date.now(), data: db };
-                                    cacheObj.data = db;
-                                    cacheObj.ts = Date.now();
-                                    localStorage.setItem(LS_CACHE_KEY, JSON.stringify(cacheObj));
-                                } catch (_) {}
-                            }
-                        }
-                    } catch (err) {
-                        console.warn('API sync warning:', err);
-                    }
                 }
 
                 hideLoading();
@@ -2487,7 +3088,7 @@
             } catch (err) {
                 hideLoading();
                 console.error(err);
-                showToast("เกิดข้อผิดพลาด: " + err.message, "error");
+                showToast("เกิดข้อผิดพลาด: " + (err.message || err), "error");
             }
         }
 
@@ -2498,28 +3099,14 @@
             confirmAction(`คุณต้องการลบคู่มือ "${manual.title}" ใช่หรือไม่?`, async () => {
                 showLoading('กำลังลบคู่มือ...');
                 try {
-                    db.manuals = getManualsData().filter(m => String(m.id) !== String(id));
-                    
-                    // Save cache
-                    try {
-                        const raw = localStorage.getItem(LS_CACHE_KEY);
-                        let cacheObj = raw ? JSON.parse(raw) : { ts: Date.now(), data: db };
-                        cacheObj.data = db;
-                        cacheObj.ts = Date.now();
-                        localStorage.setItem(LS_CACHE_KEY, JSON.stringify(cacheObj));
-                    } catch (_) {}
-
-                    // Sync API
-                    if (typeof API_URL !== 'undefined' && API_URL) {
-                        fetch(API_URL, {
+                    if (typeof callAppsScript === 'function') {
+                        await callAppsScript('deleteManual', { id: id });
+                    } else {
+                        await fetch(API_URL, {
                             method: 'POST',
-                            body: JSON.stringify({
-                                action: 'deleteManual',
-                                payload: { id: id }
-                            })
-                        }).catch(err => console.warn('API sync delete warning:', err));
+                            body: JSON.stringify({ action: 'deleteManual', payload: { id: id } })
+                        });
                     }
-
                     hideLoading();
                     showToast('ลบคู่มือเรียบร้อยแล้ว', 'success');
                     renderManageManualsTable();
@@ -2531,45 +3118,55 @@
             }, { title: 'ยืนยันการลบคู่มือ?', loadingText: 'กำลังลบคู่มือ...' });
         }
 
-        function downloadManual(id) {
+        function downloadManual(id, fileIndex = 0) {
             const manual = getManualsData().find(m => String(m.id) === String(id));
             if (!manual) {
                 showToast("ไม่พบข้อมูลคู่มือ", "error");
                 return;
             }
 
-            if (!manual.file_url) {
-                // Fallback text document if no file attached yet
-                const blob = new Blob([`คู่มือการใช้งาน: ${manual.title}\n\nรายละเอียด: ${manual.description || '-'}\n\nระบบ Spare Parts QCM`], { type: 'text/plain;charset=utf-8' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `${manual.title}.txt`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
-                showToast(`เริ่มการดาวน์โหลด ${manual.title}`, "success");
+            let targetFile = null;
+            if (manual.files && manual.files.length > 0) {
+                targetFile = manual.files[fileIndex] || manual.files[0];
+            } else if (manual.file_url) {
+                targetFile = {
+                    title: manual.title,
+                    file_url: manual.file_url,
+                    file_type: manual.file_type
+                };
+            }
+
+            if (!targetFile || !targetFile.file_url) {
+                if (manual.video_url) {
+                    window.open(manual.video_url, '_blank');
+                    return;
+                }
+                showToast("ไม่พบไฟล์สำหรับดาวน์โหลด", "warning");
                 return;
             }
 
-            if (manual.file_url.startsWith('data:')) {
+            const fileUrl = targetFile.file_url;
+            const fileType = (targetFile.file_type || '').toLowerCase();
+            const fileName = (targetFile.title || manual.title || 'manual').replace(/[\\/:*?"<>|]/g, '_');
+
+            if (fileUrl.startsWith('data:')) {
                 const a = document.createElement('a');
-                a.href = manual.file_url;
-                const ext = (manual.file_type && manual.file_type.includes('pdf')) ? '.pdf' : '.png';
-                a.download = (manual.title || 'manual') + ext;
+                a.href = fileUrl;
+                const ext = fileType.includes('pdf') ? '.pdf' : '.png';
+                a.download = fileName.endsWith(ext) ? fileName : (fileName + ext);
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
-                showToast(`เริ่มการดาวน์โหลด ${manual.title}`, "success");
+                showToast(`เริ่มการดาวน์โหลด ${fileName}`, "success");
             } else {
-                window.open(manual.file_url, '_blank');
+                window.open(fileUrl, '_blank');
             }
         }
 
         let currentPreviewManual = null;
+        let currentPreviewActiveItem = null;
 
-        function viewManual(id) {
+        function viewManual(id, target = null) {
             const manual = getManualsData().find(m => String(m.id) === String(id));
             if (!manual) {
                 showToast("ไม่พบข้อมูลคู่มือ", "error");
@@ -2580,52 +3177,205 @@
             const modal = document.getElementById('previewManualModal');
             const titleEl = document.getElementById('previewManualTitle');
             const subtitleEl = document.getElementById('previewManualSubtitle');
-            const iconEl = document.getElementById('previewManualIcon');
+            const tabsContainer = document.getElementById('previewManualTabs');
+
+            if (!modal) return;
+
+            let linkedMachineName = '';
+            if (manual.machine_id) {
+                const mObj = (db && Array.isArray(db.machines)) ? db.machines.find(x => String(x.id).trim() === String(manual.machine_id).trim()) : null;
+                linkedMachineName = mObj ? ` [เครื่อง: ${mObj.name}]` : ` [เครื่อง: ${manual.machine_id}]`;
+            }
+
+            titleEl.innerText = (manual.title || 'คู่มือการใช้งาน') + linkedMachineName;
+            subtitleEl.innerText = manual.description || 'เอกสารคู่มือและวิดีโอการใช้งาน';
+
+            // Build items list
+            const items = [];
+            if (manual.video_url && String(manual.video_url).trim()) {
+                items.push({
+                    type: 'video',
+                    title: 'คลิป VDO แนะนำ',
+                    url: String(manual.video_url).trim(),
+                    icon: 'fa-brands fa-youtube text-red-500'
+                });
+            }
+
+            const files = (Array.isArray(manual.files) && manual.files.length > 0) ? manual.files : (manual.file_url ? [{ title: manual.title || 'เอกสารคู่มือ', file_url: manual.file_url, file_type: manual.file_type }] : []);
+
+            files.forEach((f, idx) => {
+                items.push({
+                    type: 'file',
+                    fileIndex: idx,
+                    title: f.title || (`เอกสาร ${idx + 1}`),
+                    url: f.file_url,
+                    fileType: f.file_type,
+                    fileName: f.file_name || f.title || 'manual',
+                    icon: getManualIconClass(f.file_type) + ' text-purple-600'
+                });
+            });
+
+            // Fallback if no files and no video
+            if (items.length === 0) {
+                items.push({
+                    type: 'empty',
+                    title: 'ไม่มีเอกสารแนบ',
+                    url: '',
+                    fileType: '',
+                    icon: 'fa-solid fa-file-circle-question text-gray-400'
+                });
+            }
+
+            // Render tabs
+            if (tabsContainer) {
+                if (items.length <= 1) {
+                    tabsContainer.classList.add('hidden');
+                } else {
+                    tabsContainer.classList.remove('hidden');
+                    tabsContainer.innerHTML = items.map((it, idx) => `
+                        <button type="button" onclick="selectPreviewManualItem(${idx})" id="previewTab_${idx}" class="preview-manual-tab px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap bg-white text-slate-600 border border-slate-200 hover:bg-purple-50 hover:text-purple-700">
+                            <i class="${it.icon}"></i>
+                            <span>${escapeHTML(it.title)}</span>
+                        </button>
+                    `).join('');
+                }
+            }
+
+            // Determine initial active item
+            let activeIndex = 0;
+            if (target === 'video') {
+                const vIdx = items.findIndex(x => x.type === 'video');
+                if (vIdx !== -1) activeIndex = vIdx;
+            } else if (typeof target === 'number') {
+                const fIdx = items.findIndex(x => x.type === 'file' && x.fileIndex === target);
+                if (fIdx !== -1) activeIndex = fIdx;
+                else if (items[target]) activeIndex = target;
+            }
+
+            window._currentPreviewItems = items;
+            selectPreviewManualItem(activeIndex);
+
+            modal.classList.remove('hidden');
+            document.body.style.overflow = 'hidden';
+        }
+
+        function selectPreviewManualItem(index) {
+            const items = window._currentPreviewItems || [];
+            const item = items[index];
+            if (!item) return;
+
+            currentPreviewActiveItem = item;
             const container = document.getElementById('previewManualContainer');
             const downloadBtn = document.getElementById('btnDownloadFromPreview');
+            const iconEl = document.getElementById('previewManualIcon');
 
-            if (!modal || !container) return;
+            // Update tab styles
+            document.querySelectorAll('.preview-manual-tab').forEach((tab, idx) => {
+                if (idx === index) {
+                    tab.className = "preview-manual-tab px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap bg-purple-600 text-white shadow-md shadow-purple-600/30";
+                } else {
+                    tab.className = "preview-manual-tab px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap bg-white text-slate-600 border border-slate-200 hover:bg-purple-50 hover:text-purple-700";
+                }
+            });
 
-            titleEl.innerText = manual.title || 'ดูคู่มือ';
-            subtitleEl.innerText = manual.description || 'เอกสารคู่มือการใช้งานระบบ';
-            iconEl.className = getManualIconClass(manual.file_type) + ' text-lg';
-            if (downloadBtn) downloadBtn.setAttribute('onclick', `downloadManual('${escapeHTML(manual.id)}')`);
-
-            const fileUrl = manual.file_url || '';
-            const fileType = (manual.file_type || '').toLowerCase();
-
+            if (!container) return;
             container.innerHTML = '';
 
-            if (!fileUrl) {
+            if (item.type === 'video') {
+                if (iconEl) iconEl.className = 'fa-brands fa-youtube text-red-500 text-lg';
+                if (downloadBtn) {
+                    downloadBtn.innerHTML = '<i class="fa-brands fa-youtube"></i> เปิดวิดีโอ';
+                    downloadBtn.onclick = () => window.open(item.url, '_blank');
+                }
+
+                const embedUrl = getYouTubeEmbedUrl(item.url);
+                if (embedUrl.includes('youtube.com/embed/')) {
+                    container.innerHTML = `
+                        <div class="w-full h-full max-w-4xl max-h-full flex flex-col p-2">
+                            <div class="flex items-center justify-between mb-2 px-1">
+                                <span class="text-xs text-slate-500 font-semibold flex items-center gap-1.5">
+                                    <i class="fa-brands fa-youtube text-red-600 text-sm"></i> YouTube Video Player
+                                </span>
+                                <a href="${escapeHTML(item.url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-lg transition shadow-sm hover:shadow">
+                                    <i class="fa-solid fa-arrow-up-right-from-square"></i> เปิดดูบน YouTube
+                                </a>
+                            </div>
+                            <div class="flex-1 w-full relative min-h-[360px] sm:min-h-[480px]">
+                                <iframe src="${escapeHTML(embedUrl)}" 
+                                    class="w-full h-full rounded-2xl shadow-xl border border-slate-200" 
+                                    frameborder="0" 
+                                    referrerpolicy="strict-origin-when-cross-origin" 
+                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
+                                    allowfullscreen></iframe>
+                            </div>
+                            <p class="text-[11px] text-slate-400 mt-2 text-center">
+                                <i class="fa-solid fa-circle-info mr-1"></i> สามารถกดขยายเต็มจอ หรือกดปุ่ม <strong>[เปิดดูบน YouTube]</strong> เพื่อรับชมผ่านแอป/เว็บ YouTube ได้โดยตรง
+                            </p>
+                        </div>
+                    `;
+                } else {
+                    container.innerHTML = `
+                        <div class="text-center p-8 bg-white rounded-2xl shadow-sm border border-gray-100 max-w-md my-auto">
+                            <i class="fa-solid fa-circle-play text-5xl text-red-500 mb-4 block"></i>
+                            <h4 class="text-lg font-bold text-slate-800 mb-2">ลิงก์วิดีโอคู่มือ</h4>
+                            <p class="text-xs text-slate-500 mb-4 truncate">${escapeHTML(item.url)}</p>
+                            <a href="${escapeHTML(item.url)}" target="_blank" class="inline-flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl text-xs transition shadow-md shadow-red-600/20">
+                                <i class="fa-solid fa-arrow-up-right-from-square"></i> เปิดดูคลิปวิดีโอ
+                            </a>
+                        </div>
+                    `;
+                }
+                return;
+            }
+
+            if (item.type === 'empty') {
+                if (iconEl) iconEl.className = 'fa-solid fa-file-lines text-lg';
+                if (downloadBtn) downloadBtn.onclick = () => showToast("ไม่มีไฟล์สำหรับดาวน์โหลด", "warning");
                 container.innerHTML = `
                     <div class="text-center p-8 bg-white rounded-2xl shadow-sm border border-gray-100 max-w-md my-auto">
                         <i class="fa-solid fa-file-lines text-5xl text-purple-300 mb-4 block"></i>
-                        <h4 class="text-lg font-bold text-slate-800 mb-2">${escapeHTML(manual.title)}</h4>
-                        <p class="text-xs text-slate-500 leading-relaxed mb-4">${escapeHTML(manual.description || 'ยังไม่มีรายละเอียดเพิ่มเติม')}</p>
+                        <h4 class="text-lg font-bold text-slate-800 mb-2">${escapeHTML(currentPreviewManual ? currentPreviewManual.title : 'คู่มือ')}</h4>
+                        <p class="text-xs text-slate-500 leading-relaxed mb-4">${escapeHTML((currentPreviewManual && currentPreviewManual.description) || 'ยังไม่มีรายละเอียดเพิ่มเติม')}</p>
                         <div class="p-3 bg-amber-50 rounded-xl text-amber-700 text-xs font-medium border border-amber-200">
                             <i class="fa-solid fa-triangle-exclamation mr-1"></i> ยังไม่ได้แนบไฟล์เอกสารในระบบ
                         </div>
                     </div>
                 `;
-            } else {
-                let displayUrl = fileUrl;
-                
-                // Convert Google Drive uc download link to preview link for iframe if applicable
-                if (fileUrl.includes('drive.google.com/uc?export=download&id=')) {
-                    const fileId = fileUrl.split('id=')[1];
-                    displayUrl = `https://drive.google.com/file/d/${fileId}/preview`;
-                }
-
-                if (fileType.includes('image') || fileUrl.startsWith('data:image/')) {
-                    container.innerHTML = `<img src="${escapeHTML(fileUrl)}" alt="${escapeHTML(manual.title)}" class="max-h-full max-w-full object-contain rounded-xl shadow-lg border border-slate-200 bg-white">`;
-                } else {
-                    // PDF or Document (iframe viewer)
-                    container.innerHTML = `<iframe src="${escapeHTML(displayUrl)}" class="w-full h-full rounded-xl border border-slate-200 bg-white shadow-inner" style="min-height: 500px;" frameborder="0" allow="autoplay"></iframe>`;
-                }
+                return;
             }
 
-            modal.classList.remove('hidden');
-            document.body.style.overflow = 'hidden';
+            // File type
+            if (iconEl) iconEl.className = item.icon + ' text-lg';
+            if (downloadBtn) {
+                downloadBtn.innerHTML = '<i class="fa-solid fa-download"></i> ดาวน์โหลด';
+                downloadBtn.onclick = () => downloadActiveManualFile();
+            }
+
+            const fileUrl = item.url || '';
+            const fileType = (item.fileType || '').toLowerCase();
+
+            if (!fileUrl) {
+                container.innerHTML = `
+                    <div class="text-center p-8 bg-white rounded-2xl shadow-sm border border-gray-100 max-w-md my-auto">
+                        <i class="fa-solid fa-file-circle-question text-5xl text-purple-300 mb-4 block"></i>
+                        <h4 class="text-lg font-bold text-slate-800 mb-2">${escapeHTML(item.title)}</h4>
+                        <p class="text-xs text-slate-500 leading-relaxed mb-4">ยังไม่ได้แนบไฟล์เอกสารสำหรับหัวข้อนี้</p>
+                    </div>
+                `;
+                return;
+            }
+
+            let displayUrl = fileUrl;
+            if (fileUrl.includes('drive.google.com/uc?export=download&id=')) {
+                const fileId = fileUrl.split('id=')[1];
+                displayUrl = `https://drive.google.com/file/d/${fileId}/preview`;
+            }
+
+            if (fileType.includes('image') || fileUrl.startsWith('data:image/')) {
+                container.innerHTML = `<img src="${escapeHTML(fileUrl)}" alt="${escapeHTML(item.title)}" class="max-h-full max-w-full object-contain rounded-2xl shadow-lg border border-slate-200 bg-white">`;
+            } else {
+                container.innerHTML = `<iframe src="${escapeHTML(displayUrl)}" class="w-full h-full rounded-2xl border border-slate-200 bg-white shadow-inner" style="min-height: 520px;" frameborder="0" allow="autoplay"></iframe>`;
+            }
         }
 
         function closePreviewManualModal() {
@@ -2635,14 +3385,42 @@
         }
 
         function openManualNewTab() {
-            if (!currentPreviewManual || !currentPreviewManual.file_url) {
-                showToast("ไม่พบไฟล์สำหรับเปิดในหน้าใหม่", "warning");
+            if (!currentPreviewActiveItem || !currentPreviewActiveItem.url) {
+                showToast("ไม่พบไฟล์หรือลิงก์สำหรับเปิดในหน้าใหม่", "warning");
                 return;
             }
-            let url = currentPreviewManual.file_url;
+            let url = currentPreviewActiveItem.url;
             if (url.includes('drive.google.com/uc?export=download&id=')) {
                 const fileId = url.split('id=')[1];
                 url = `https://drive.google.com/file/d/${fileId}/view`;
             }
             window.open(url, '_blank');
+        }
+
+        function downloadActiveManualFile() {
+            if (!currentPreviewActiveItem) return;
+            if (currentPreviewActiveItem.type === 'video') {
+                window.open(currentPreviewActiveItem.url, '_blank');
+                return;
+            }
+            const fileUrl = currentPreviewActiveItem.url;
+            if (!fileUrl) {
+                showToast("ไม่พบไฟล์สำหรับดาวน์โหลด", "warning");
+                return;
+            }
+            const fileType = (currentPreviewActiveItem.fileType || '').toLowerCase();
+            const fileName = (currentPreviewActiveItem.fileName || currentPreviewActiveItem.title || 'manual').replace(/[\\/:*?"<>|]/g, '_');
+
+            if (fileUrl.startsWith('data:')) {
+                const a = document.createElement('a');
+                a.href = fileUrl;
+                const ext = fileType.includes('pdf') ? '.pdf' : '.png';
+                a.download = fileName.endsWith(ext) ? fileName : (fileName + ext);
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                showToast(`เริ่มการดาวน์โหลด ${fileName}`, "success");
+            } else {
+                window.open(fileUrl, '_blank');
+            }
         }

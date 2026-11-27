@@ -172,8 +172,8 @@ let transactions = [];
         let currentUser = null; // { fullName, department, phone, email, role }
         
         const ROLE_PERMISSIONS = {
-            'user': ['view-catalog', 'view-pos', 'view-transactions', 'view-settings', 'view-manual'],
-            'Technician': ['view-catalog', 'view-pos', 'view-transactions', 'view-settings', 'view-manual'],
+            'user': ['view-catalog', 'view-manual'],
+            'Technician': ['view-catalog', 'view-manual', 'view-pos', 'view-transactions'],
             'Manager': ['view-catalog', 'view-pos', 'view-transactions', 'view-add-product', 'view-edit-products', 'view-restock', 'view-report', 'view-restock-history', 'view-settings', 'view-manage-manuals', 'view-manual', 'view-user-management'],
             'ADMIN': ['view-catalog', 'view-pos', 'view-transactions', 'view-add-product', 'view-machines', 'view-mapping', 'view-edit-products', 'view-edit-mapping', 'view-restock', 'view-report', 'view-restock-history', 'view-settings', 'view-manage-manuals', 'view-manual', 'view-user-management']
         };
@@ -195,12 +195,29 @@ let transactions = [];
         }
 
         function hasAccess(viewId) {
-            if (viewId === 'view-catalog' || viewId === 'view-manual') return true;
             if (!isLoggedIn || !currentUser) return false;
+            if (currentUser.role === 'ADMIN') return true;
             if (viewId === 'view-approval') {
                 return hasApprovalPermission(currentUser);
             }
-            const allowedViews = ROLE_PERMISSIONS[currentUser.role] || [];
+            if (viewId === 'view-user-management') {
+                return currentUser.role === 'ADMIN' || currentUser.role === 'Manager';
+            }
+            if (viewId === 'view-manage-manuals') {
+                return currentUser.role === 'ADMIN' || currentUser.role === 'Manager' || (Array.isArray(currentUser.allowedViews) && currentUser.allowedViews.includes('view-manage-manuals'));
+            }
+            if (['view-mapping', 'view-edit-products', 'view-edit-mapping', 'view-machines', 'view-add-product'].includes(viewId)) {
+                return currentUser.role === 'ADMIN' || (currentUser.role === 'Manager' && viewId !== 'view-mapping' && viewId !== 'view-edit-mapping' && viewId !== 'view-machines');
+            }
+            if (viewId === 'view-restock-history') {
+                return hasAccess('view-restock') || currentUser.role === 'ADMIN' || currentUser.role === 'Manager';
+            }
+
+            // ตรวจสอบสิทธิ์เฉพาะรายบุคคล (Custom allowedViews)
+            if (Array.isArray(currentUser.allowedViews) && currentUser.allowedViews.length > 0) {
+                return currentUser.allowedViews.includes(viewId);
+            }
+            const allowedViews = ROLE_PERMISSIONS[currentUser.role] || ['view-catalog', 'view-manual'];
             return allowedViews.includes(viewId);
         }
 
@@ -209,12 +226,27 @@ let transactions = [];
             if (savedUser) {
                 try {
                     currentUser = JSON.parse(savedUser);
+                    if (!currentUser.allowedViews) {
+                        currentUser.allowedViews = (currentUser.role === 'ADMIN') ? ROLE_PERMISSIONS['ADMIN'] : (ROLE_PERMISSIONS[currentUser.role] || ['view-catalog', 'view-manual']);
+                    }
                     isLoggedIn = true;
                 } catch (e) {
                     currentUser = null;
                     isLoggedIn = false;
                 }
             }
+
+            if (!isLoggedIn) {
+                document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
+                const guestWall = document.getElementById('view-guest-wall');
+                if (guestWall) guestWall.classList.remove('hidden');
+            } else {
+                const targetView = (currentUser.allowedViews && currentUser.allowedViews.includes('view-catalog')) 
+                    ? 'view-catalog' 
+                    : (currentUser.allowedViews && currentUser.allowedViews[0] ? currentUser.allowedViews[0] : 'view-catalog');
+                switchView(targetView);
+            }
+
             fetchData(false); 
             updateAuthUI(); 
         });
@@ -357,6 +389,7 @@ let transactions = [];
         }
 
         function toggleSidebar() {
+            if (!isLoggedIn) return;
             const sidebar = document.getElementById('sidebar');
             const backdrop = document.getElementById('sidebarBackdrop');
             if (sidebar.classList.contains('-translate-x-full')) {
@@ -371,17 +404,17 @@ let transactions = [];
         }
 
         function switchView(viewId, element = null) {
-            if (viewId === 'view-catalog' || viewId === 'view-manual') {
-                // Public catalog and manuals always allowed
-            } else if (!isLoggedIn) {
+            if (!isLoggedIn) {
                 showLoginDialog(() => switchView(viewId, element));
                 return;
-            } else if (!hasAccess(viewId)) {
+            }
+            if (!hasAccess(viewId)) {
                 showToast("คุณไม่มีสิทธิ์เข้าถึงส่วนงานนี้", "error");
                 return;
             }
             document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
-            document.getElementById(viewId).classList.remove('hidden');
+            const targetEl = document.getElementById(viewId);
+            if (targetEl) targetEl.classList.remove('hidden');
 
             if (viewId === 'view-restock') {
                 initRestockView();
@@ -391,6 +424,9 @@ let transactions = [];
             }
             if (viewId === 'view-mapping') {
                 if (typeof initMappingView === 'function') initMappingView();
+            }
+            if (viewId === 'view-edit-mapping') {
+                if (typeof initEditMappingView === 'function') initEditMappingView();
             }
             if (viewId === 'view-manual') {
                 initManualView();
@@ -635,8 +671,15 @@ let transactions = [];
                 if (result.isConfirmed && result.value) {
                     isLoggedIn = true;
                     currentUser = result.value; // Save full user object
+                    if (!currentUser.allowedViews) {
+                        currentUser.allowedViews = (currentUser.role === 'ADMIN') ? ROLE_PERMISSIONS['ADMIN'] : (ROLE_PERMISSIONS[currentUser.role] || ['view-catalog', 'view-manual']);
+                    }
                     sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
                     updateAuthUI();
+                    const targetView = (currentUser.allowedViews && currentUser.allowedViews.includes('view-catalog')) 
+                        ? 'view-catalog' 
+                        : (currentUser.allowedViews && currentUser.allowedViews[0] ? currentUser.allowedViews[0] : 'view-catalog');
+                    switchView(targetView);
                     showToast(`ยินดีต้อนรับ ${currentUser.fullName}!`, 'success');
                     if (onSuccess) onSuccess();
                 }
@@ -644,26 +687,39 @@ let transactions = [];
         }
 
         function logout() {
-            confirmAction(`ยืนยันการออกจากระบบ?\nคุณจะกลับไปยังหน้าแคตตาล็อกสาธารณะ`, () => {
+            confirmAction(`ยืนยันการออกจากระบบ?`, () => {
                 isLoggedIn = false;
                 currentUser = null;
                 sessionStorage.removeItem('currentUser');
                 updateAuthUI();
-                switchView('view-catalog');
+                document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
+                const guestWall = document.getElementById('view-guest-wall');
+                if (guestWall) guestWall.classList.remove('hidden');
                 document.querySelectorAll('.menu-item').forEach(el => {
                     el.classList.remove('bg-blue-600', 'text-white', 'shadow-md', 'shadow-blue-900/20');
                     el.classList.add('text-gray-300');
                 });
-                const catalogBtn = document.querySelector('[onclick="switchView(\'view-catalog\', this)"]');
-                if (catalogBtn) {
-                    catalogBtn.classList.remove('text-gray-300');
-                    catalogBtn.classList.add('bg-blue-600', 'text-white', 'shadow-md', 'shadow-blue-900/20');
-                }
                 showToast('ออกจากระบบเรียบร้อยแล้ว', 'info');
             }, { showLoading: false });
         }
 
         function updateAuthUI() {
+            const sidebar = document.getElementById('sidebar');
+            if (sidebar) {
+                sidebar.style.display = isLoggedIn ? 'flex' : 'none';
+            }
+
+            const mobileSidebarToggle = document.getElementById('mobileSidebarToggle');
+            if (mobileSidebarToggle) {
+                mobileSidebarToggle.style.display = isLoggedIn ? '' : 'none';
+            }
+
+            const backdrop = document.getElementById('sidebarBackdrop');
+            if (backdrop && !isLoggedIn) {
+                backdrop.classList.add('hidden');
+                document.body.style.overflow = '';
+            }
+
             document.querySelectorAll('.protected-nav-item').forEach(el => {
                 if (!isLoggedIn) {
                     el.classList.add('hidden');
@@ -672,7 +728,8 @@ let transactions = [];
                     if (viewId === 'divider-admin') {
                         el.classList.toggle('hidden', currentUser.role !== 'ADMIN' && currentUser.role !== 'Manager');
                     } else if (viewId === 'divider-pos') {
-                        el.classList.remove('hidden');
+                        const canSeePos = hasAccess('view-pos') || hasAccess('view-approval') || hasAccess('view-transactions') || hasAccess('view-restock');
+                        el.classList.toggle('hidden', !canSeePos);
                     } else {
                         el.classList.toggle('hidden', !hasAccess(viewId));
                     }
@@ -1315,7 +1372,7 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
             
             tableBody.innerHTML = `
                 <tr>
-                    <td colspan="7" class="p-8 text-center text-gray-500">
+                    <td colspan="8" class="p-8 text-center text-gray-500">
                         <div class="flex flex-col items-center justify-center gap-2">
                             <div class="small-spinner"></div>
                             <span class="text-xs">กำลังโหลดรายชื่อผู้ใช้...</span>
@@ -1345,7 +1402,7 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                 } else {
                     tableBody.innerHTML = `
                         <tr>
-                            <td colspan="7" class="p-8 text-center text-red-500 text-xs">ดึงข้อมูลล้มเหลว: ${escapeHTML(result.message)}</td>
+                            <td colspan="8" class="p-8 text-center text-red-500 text-xs">ดึงข้อมูลล้มเหลว: ${escapeHTML(result.message)}</td>
                         </tr>
                     `;
                 }
@@ -1353,7 +1410,7 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                 console.error(err);
                 tableBody.innerHTML = `
                     <tr>
-                        <td colspan="7" class="p-8 text-center text-red-500 text-xs">เกิดข้อผิดพลาดในการโหลดข้อมูล</td>
+                        <td colspan="8" class="p-8 text-center text-red-500 text-xs">เกิดข้อผิดพลาดในการโหลดข้อมูล</td>
                     </tr>
                 `;
             }
@@ -1384,7 +1441,7 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
             if (!users || users.length === 0) {
                 tableBody.innerHTML = `
                     <tr>
-                        <td colspan="7" class="p-8 text-center text-gray-500 text-xs">ไม่พบผู้ใช้งานในระบบ</td>
+                        <td colspan="8" class="p-8 text-center text-gray-500 text-xs">ไม่พบผู้ใช้งานในระบบ</td>
                     </tr>
                 `;
                 return;
@@ -1405,6 +1462,40 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                         : `<span class="inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 border border-emerald-200">Insource (ภายใน)</span>`;
                 }
 
+                // สิทธิ์เข้าถึงเมนู
+                let menuBadgesHtml = '';
+                if (u.role === 'ADMIN') {
+                    menuBadgesHtml = `<span class="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200"><i class="fa-solid fa-crown text-[9px] text-purple-500"></i>ทุกเมนู (Full Access)</span>`;
+                } else if (u.role === 'Manager') {
+                    menuBadgesHtml = `<span class="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200"><i class="fa-solid fa-user-tie text-[9px] text-amber-500"></i>เมนูระดับผู้จัดการ</span>`;
+                } else {
+                    const userViews = Array.isArray(u.allowedViews) && u.allowedViews.length > 0
+                        ? u.allowedViews
+                        : (ROLE_PERMISSIONS[u.role] || ['view-catalog', 'view-manual']);
+                    
+                    const menuNames = {
+                        'view-catalog': { label: 'แคตตาล็อก', icon: 'fa-box-open', color: 'bg-blue-50 text-blue-700 border-blue-200' },
+                        'view-manual': { label: 'คู่มือ', icon: 'fa-book', color: 'bg-purple-50 text-purple-700 border-purple-200' },
+                        'view-pos': { label: 'POS', icon: 'fa-calculator', color: 'bg-amber-50 text-amber-700 border-amber-200' },
+                        'view-transactions': { label: 'ประวัติเบิก', icon: 'fa-receipt', color: 'bg-slate-50 text-slate-700 border-slate-200' },
+                        'view-restock': { label: 'เติมสต็อก', icon: 'fa-boxes-stacked', color: 'bg-sky-50 text-sky-700 border-sky-200' },
+                        'view-report': { label: 'Report', icon: 'fa-chart-pie', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                        'view-settings': { label: 'ตั้งค่า', icon: 'fa-cog', color: 'bg-gray-50 text-gray-700 border-gray-200' }
+                    };
+
+                    const chips = userViews.map(v => {
+                        const item = menuNames[v];
+                        if (!item) return '';
+                        return `<span class="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${item.color} border"><i class="fa-solid ${item.icon} text-[8px]"></i>${item.label}</span>`;
+                    }).filter(Boolean);
+
+                    menuBadgesHtml = `
+                        <div class="flex flex-wrap gap-1 justify-center max-w-[210px] mx-auto">
+                            ${chips.length > 0 ? chips.join('') : '<span class="text-[10px] text-gray-400">ยังไม่ระบุ</span>'}
+                        </div>
+                    `;
+                }
+
                 const canApproveChecked = !!u.canApprove;
                 const isSystemAdmin = u.email === 'nakyeet@gmail.com';
 
@@ -1419,7 +1510,7 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                     ? `<span class="text-[10px] text-gray-400 font-semibold italic">ผู้สร้างระบบ</span>`
                     : `
                         <div class="flex justify-center gap-2">
-                            <button onclick="editUserRoleAndPrice('${escapeForJS(u.email)}', '${escapeForJS(u.role)}', '${escapeForJS(u.priceLevel || 'A')}', '${escapeForJS(u.userType || 'insource')}', ${canApproveChecked ? 'true' : 'false'})" class="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition rounded-lg text-xs font-semibold">
+                            <button onclick="editUserRoleAndPrice('${escapeForJS(u.email)}')" class="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition rounded-lg text-xs font-semibold">
                                 <i class="fa-solid fa-edit mr-1"></i> แก้ไข
                             </button>
                             ${isSelf ? '' : `
@@ -1443,6 +1534,9 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-md uppercase ${roleColor}">${u.role}</span>
                                 ${userTypeBadge}
                             </div>
+                        </td>
+                        <td class="px-4 py-3 text-center">
+                            ${menuBadgesHtml}
                         </td>
                         <td class="px-4 py-3 text-center">
                             <div class="inline-flex items-center justify-center">
@@ -1545,31 +1639,43 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
             }
         }
 
-        function editUserRoleAndPrice(targetEmail, currentRole, currentPriceLevel, currentUserType, currentCanApprove) {
+        function editUserRoleAndPrice(targetEmail) {
+            const targetUser = allFetchedUsers.find(u => String(u.email).toLowerCase() === String(targetEmail).toLowerCase()) || {};
+            const currentRole = targetUser.role || 'user';
+            const currentPriceLevel = targetUser.priceLevel || 'A';
+            const currentUserType = targetUser.userType || 'insource';
+            const canApproveVal = (targetUser.canApprove === true || targetUser.canApprove === 'true');
             const isNonAdminManager = (currentRole !== 'ADMIN' && currentRole !== 'Manager');
-            const canApproveVal = (currentCanApprove === true || currentCanApprove === 'true');
+            const initialAllowedViews = Array.isArray(targetUser.allowedViews) && targetUser.allowedViews.length > 0
+                ? targetUser.allowedViews
+                : (ROLE_PERMISSIONS[currentRole] || ['view-catalog', 'view-manual']);
+
+            const isChecked = (viewId) => initialAllowedViews.includes(viewId) ? 'checked' : '';
+
             Swal.fire({
                 title: 'แก้ไขสิทธิ์และระดับราคาสมาชิก',
                 html: `
                     <div class="space-y-4 text-left mt-1 text-xs">
-                        <div class="bg-slate-50 p-3 rounded-xl border border-gray-150 flex gap-2.5 items-center mb-3">
+                        <div class="bg-slate-50 p-3 rounded-xl border border-gray-150 flex gap-2.5 items-center mb-1">
                             <div class="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center flex-shrink-0">
                                 <i class="fa-solid fa-user"></i>
                             </div>
                             <div class="min-w-0">
-                                <p class="text-[10px] text-gray-400">อีเมลผู้ใช้งาน</p>
+                                <p class="text-[10px] text-gray-400">ชื่อผู้ใช้: <span class="font-bold text-gray-700">${escapeHTML(targetUser.fullName || '')}</span></p>
                                 <p class="font-mono font-bold text-slate-700 truncate">${escapeHTML(targetEmail)}</p>
                             </div>
                         </div>
+
                         <div>
                             <label class="block font-semibold text-gray-600 mb-1.5">สิทธิ์การใช้งาน (User Role)</label>
                             <select id="swal-edit-role" class="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs text-gray-800 bg-white cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500">
-                                <option value="user" ${currentRole === 'user' ? 'selected' : ''}>user (สมาชิกทั่วไป - POS & Catalog)</option>
-                                <option value="Technician" ${currentRole === 'Technician' ? 'selected' : ''}>Technician (ช่างเทคนิค - POS & Catalog)</option>
+                                <option value="user" ${currentRole === 'user' ? 'selected' : ''}>user (สมาชิกทั่วไป)</option>
+                                <option value="Technician" ${currentRole === 'Technician' ? 'selected' : ''}>Technician (ช่างเทคนิค)</option>
                                 <option value="Manager" ${currentRole === 'Manager' ? 'selected' : ''}>Manager (ผู้บริหารจัดการ - คลัง & ประวัติ)</option>
                                 <option value="ADMIN" ${currentRole === 'ADMIN' ? 'selected' : ''}>ADMIN (ผู้ดูแลระบบสูงสุด)</option>
                             </select>
                         </div>
+
                         <div id="swal-user-type-box" class="${isNonAdminManager ? '' : 'hidden'}">
                             <label class="block font-semibold text-gray-600 mb-1.5">ประเภทบุคคล (Personnel Type)</label>
                             <select id="swal-edit-user-type" class="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs text-gray-800 bg-white cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500">
@@ -1577,6 +1683,56 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                                 <option value="outsource" ${(currentUserType || 'insource') === 'outsource' ? 'selected' : ''}>Outsource (บุคลากรภายนอก)</option>
                             </select>
                         </div>
+
+                        <!-- Menu Permissions Checklist Section -->
+                        <div class="border border-blue-150 rounded-xl p-3 bg-blue-50/40">
+                            <div class="flex items-center justify-between mb-1.5">
+                                <label class="block font-bold text-gray-800 text-xs">
+                                    <i class="fa-solid fa-layer-group text-blue-600 mr-1"></i> เมนูที่อนุญาตให้เข้าถึง (Menu Access)
+                                </label>
+                                <div class="flex gap-1" id="swal-preset-buttons">
+                                    <button type="button" onclick="window.setMenuPreset('basic')" class="text-[9px] px-2 py-0.5 rounded bg-blue-100 text-blue-700 hover:bg-blue-200 font-semibold transition" title="แคตตาล็อก + คู่มือ">เริ่มต้น</button>
+                                    <button type="button" onclick="window.setMenuPreset('pos')" class="text-[9px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 hover:bg-emerald-200 font-semibold transition" title="+ระบบเบิกจ่าย & ประวัติ">+เบิกจ่าย</button>
+                                    <button type="button" onclick="window.setMenuPreset('all')" class="text-[9px] px-2 py-0.5 rounded bg-purple-100 text-purple-700 hover:bg-purple-200 font-semibold transition" title="เลือกทุกเมนู">ทั้งหมด</button>
+                                </div>
+                            </div>
+                            <p class="text-[10px] text-gray-500 mb-2.5">กำหนดเมนูที่ผู้ใช้นี้สามารถมองเห็นและเปิดใช้งานได้:</p>
+                            
+                            <div id="swal-menu-checkboxes-grid" class="grid grid-cols-2 gap-2 text-xs">
+                                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 hover:bg-blue-50/70 cursor-pointer transition select-none">
+                                    <input type="checkbox" name="swal-allowed-view" value="view-catalog" ${isChecked('view-catalog')} class="rounded text-blue-600 focus:ring-blue-500">
+                                    <span class="font-medium text-gray-700 text-[11px]"><i class="fa-solid fa-box-open text-blue-500 mr-1"></i>แคตตาล็อก</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 hover:bg-blue-50/70 cursor-pointer transition select-none">
+                                    <input type="checkbox" name="swal-allowed-view" value="view-manual" ${isChecked('view-manual')} class="rounded text-blue-600 focus:ring-blue-500">
+                                    <span class="font-medium text-gray-700 text-[11px]"><i class="fa-solid fa-book text-purple-500 mr-1"></i>คู่มือการใช้งาน</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 hover:bg-blue-50/70 cursor-pointer transition select-none">
+                                    <input type="checkbox" name="swal-allowed-view" value="view-pos" ${isChecked('view-pos')} class="rounded text-blue-600 focus:ring-blue-500">
+                                    <span class="font-medium text-gray-700 text-[11px]"><i class="fa-solid fa-calculator text-amber-500 mr-1"></i>ระบบเบิกจ่าย (POS)</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 hover:bg-blue-50/70 cursor-pointer transition select-none">
+                                    <input type="checkbox" name="swal-allowed-view" value="view-transactions" ${isChecked('view-transactions')} class="rounded text-blue-600 focus:ring-blue-500">
+                                    <span class="font-medium text-gray-700 text-[11px]"><i class="fa-solid fa-receipt text-slate-500 mr-1"></i>ประวัติการเบิกจ่าย</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 hover:bg-blue-50/70 cursor-pointer transition select-none">
+                                    <input type="checkbox" name="swal-allowed-view" value="view-restock" ${isChecked('view-restock')} class="rounded text-blue-600 focus:ring-blue-500">
+                                    <span class="font-medium text-gray-700 text-[11px]"><i class="fa-solid fa-boxes-stacked text-sky-500 mr-1"></i>เติมสต็อกอะไหล่</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 hover:bg-blue-50/70 cursor-pointer transition select-none">
+                                    <input type="checkbox" name="swal-allowed-view" value="view-report" ${isChecked('view-report')} class="rounded text-blue-600 focus:ring-blue-500">
+                                    <span class="font-medium text-gray-700 text-[11px]"><i class="fa-solid fa-chart-pie text-emerald-500 mr-1"></i>รายงาน (Report)</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 hover:bg-blue-50/70 cursor-pointer transition select-none col-span-2">
+                                    <input type="checkbox" name="swal-allowed-view" value="view-settings" ${isChecked('view-settings')} class="rounded text-blue-600 focus:ring-blue-500">
+                                    <span class="font-medium text-gray-700 text-[11px]"><i class="fa-solid fa-cog text-gray-500 mr-1"></i>ตั้งค่าระบบ (ข้อมูลส่วนตัว/ระบบ)</span>
+                                </label>
+                            </div>
+                            <div id="swal-admin-menu-note" class="hidden mt-2 p-2 rounded-lg bg-purple-100/70 text-purple-800 text-[10px]">
+                                <i class="fa-solid fa-info-circle mr-1"></i> สิทธิ์ ADMIN สามารถเข้าถึงได้ทุกเมนูโดยอัตโนมัติ
+                            </div>
+                        </div>
+
                         <div class="bg-amber-50/60 p-3 rounded-xl border border-amber-200/80">
                             <div class="flex items-center justify-between">
                                 <div class="pr-2">
@@ -1591,6 +1747,7 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                                 </label>
                             </div>
                         </div>
+
                         <div>
                             <label class="block font-semibold text-gray-600 mb-1.5">ระดับราคาสินค้าที่ได้รับ (Price Tier)</label>
                             <select id="swal-edit-price" class="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs text-gray-800 bg-white cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500">
@@ -1614,17 +1771,40 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                     cancelButton: 'rounded-xl font-semibold !text-xs',
                 },
                 didOpen: () => {
-                    const roleSelect = document.getElementById('swal-edit-role');
-                    const typeBox = document.getElementById('swal-user-type-box');
-                    if (roleSelect && typeBox) {
-                        roleSelect.addEventListener('change', () => {
-                            const selected = roleSelect.value;
-                            if (selected === 'ADMIN' || selected === 'Manager') {
-                                typeBox.classList.add('hidden');
-                            } else {
-                                typeBox.classList.remove('hidden');
+                    window.setMenuPreset = function(preset) {
+                        const checkboxes = document.querySelectorAll('input[name="swal-allowed-view"]');
+                        checkboxes.forEach(cb => {
+                            if (preset === 'basic') {
+                                cb.checked = (cb.value === 'view-catalog' || cb.value === 'view-manual');
+                            } else if (preset === 'pos') {
+                                cb.checked = (cb.value === 'view-catalog' || cb.value === 'view-manual' || cb.value === 'view-pos' || cb.value === 'view-transactions');
+                            } else if (preset === 'all') {
+                                cb.checked = true;
                             }
                         });
+                    };
+
+                    const roleSelect = document.getElementById('swal-edit-role');
+                    const typeBox = document.getElementById('swal-user-type-box');
+                    const adminNote = document.getElementById('swal-admin-menu-note');
+                    const updateRoleUI = () => {
+                        const selected = roleSelect.value;
+                        if (selected === 'ADMIN' || selected === 'Manager') {
+                            if (typeBox) typeBox.classList.add('hidden');
+                        } else {
+                            if (typeBox) typeBox.classList.remove('hidden');
+                        }
+                        if (selected === 'ADMIN') {
+                            if (adminNote) adminNote.classList.remove('hidden');
+                            window.setMenuPreset('all');
+                        } else {
+                            if (adminNote) adminNote.classList.add('hidden');
+                        }
+                    };
+
+                    if (roleSelect) {
+                        roleSelect.addEventListener('change', updateRoleUI);
+                        updateRoleUI();
                     }
                 },
                 preConfirm: () => {
@@ -1635,7 +1815,9 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                         ? 'insource'
                         : (typeSelect ? typeSelect.value : 'insource');
                     const newCanApprove = document.getElementById('swal-edit-can-approve')?.checked || false;
-                    return { newRole, newPrice, newUserType, newCanApprove };
+                    const allowedCheckboxes = document.querySelectorAll('input[name="swal-allowed-view"]:checked');
+                    const newAllowedViews = Array.from(allowedCheckboxes).map(cb => cb.value);
+                    return { newRole, newPrice, newUserType, newCanApprove, newAllowedViews };
                 }
             }).then(async (result) => {
                 if (result.isConfirmed) {
@@ -1651,7 +1833,8 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                                     newRole: result.value.newRole,
                                     newPriceLevel: result.value.newPrice,
                                     newUserType: result.value.newUserType,
-                                    canApprove: result.value.newCanApprove
+                                    canApprove: result.value.newCanApprove,
+                                    allowedViews: result.value.newAllowedViews
                                 }
                             })
                         });
@@ -1659,12 +1842,20 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                         hideLoading();
                         
                         if (resData.status === 'success') {
-                            showToast("แก้ไขข้อมูลผู้ใช้สำเร็จ", "success");
+                            showToast("แก้ไขข้อมูลสิทธิ์และระดับราคาสำเร็จ", "success");
+                            if (targetUser) {
+                                targetUser.role = result.value.newRole;
+                                targetUser.priceLevel = result.value.newPrice;
+                                targetUser.userType = result.value.newUserType;
+                                targetUser.canApprove = result.value.newCanApprove;
+                                targetUser.allowedViews = result.value.newAllowedViews;
+                            }
                             if (currentUser && String(currentUser.email).toLowerCase() === String(targetEmail).toLowerCase()) {
                                 currentUser.role = result.value.newRole;
                                 currentUser.priceLevel = result.value.newPrice;
                                 currentUser.userType = result.value.newUserType;
                                 currentUser.canApprove = result.value.newCanApprove;
+                                currentUser.allowedViews = result.value.newAllowedViews;
                                 sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
                                 updateUserUI();
                             }
@@ -2120,6 +2311,22 @@ function syncToAppsScriptInBackground(action, payload) {
     }
 }
 
+async function callAppsScript(action, payload) {
+    if (BYPASS_ACTIONS.includes(action)) {
+        const result = await handleActionDirectlyOnFirebase(action, payload);
+        syncToAppsScriptInBackground(action, payload);
+        return result;
+    }
+    const fetchFn = (typeof originalFetch === 'function') ? originalFetch : window.fetch;
+    const res = await fetchFn(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: action, payload: payload })
+    });
+    return await res.json();
+}
+window.callAppsScript = callAppsScript;
+
 const BYPASS_ACTIONS = [
     'addProduct',
     'editProduct',
@@ -2127,7 +2334,9 @@ const BYPASS_ACTIONS = [
     'addMachine',
     'editMachine',
     'deleteMachine',
+    'addManual',
     'editManual',
+    'deleteManual',
     'getTransactions',
     'checkoutOrder',
     'restockProduct',
@@ -2169,9 +2378,15 @@ async function handleActionDirectlyOnFirebase(action, payload) {
             case 'deleteMachine':
                 await executeDirectDeleteMachine(payload);
                 return { status: 'success', message: 'ลบเครื่องจักรสำเร็จ' };
+            case 'addManual':
+                const newManualData = await executeDirectAddManual(payload);
+                return { status: 'success', data: newManualData, message: 'เพิ่มคู่มือสำเร็จ' };
             case 'editManual':
                 const manualRes = await executeDirectEditManual(payload);
                 return { status: 'success', data: manualRes, message: 'บันทึกแก้ไขคู่มือสำเร็จ' };
+            case 'deleteManual':
+                await executeDirectDeleteManual(payload);
+                return { status: 'success', message: 'ลบคู่มือสำเร็จ' };
             case 'getTransactions':
                 return { status: 'success', data: await executeDirectGetTransactions() };
             case 'loginUser':
@@ -2510,6 +2725,46 @@ async function executeDirectEditMachine(payload) {
     }
 }
 
+async function executeDirectAddManual(payload) {
+    let manuals = (db && Array.isArray(db.manuals)) ? db.manuals : [];
+    const id = payload.id || ('MAN-' + String(Date.now()).slice(-6));
+    const nowStr = new Date().toISOString().split('T')[0];
+    
+    // Normalize files array
+    let filesArr = [];
+    if (Array.isArray(payload.files)) {
+        filesArr = payload.files;
+    } else if (payload.file_url) {
+        filesArr = [{
+            title: payload.title || 'เอกสารคู่มือ',
+            file_url: payload.file_url,
+            file_type: payload.file_type || 'application/pdf',
+            file_name: payload.file_name || ''
+        }];
+    }
+
+    const newManual = {
+        id: id,
+        title: payload.title || "",
+        description: payload.description || "",
+        machine_id: payload.machine_id || "",
+        video_url: payload.video_url || "",
+        files: filesArr,
+        file_url: (filesArr.length > 0 && filesArr[0].file_url) ? filesArr[0].file_url : (payload.file_url || ""),
+        file_type: (filesArr.length > 0 && filesArr[0].file_type) ? filesArr[0].file_type : (payload.file_type || "application/pdf"),
+        uploaded_at: nowStr,
+        updated_at: nowStr
+    };
+
+    const snapshot = await firebase.database().ref('appData/manuals').get();
+    manuals = ensureArray(snapshot.val());
+    manuals.push(newManual);
+    await firebase.database().ref('appData/manuals').set(manuals);
+    db.manuals = manuals;
+    invalidateLocalCache();
+    return newManual;
+}
+
 async function executeDirectEditManual(payload) {
     const manId = String(payload.id).trim();
     let manuals = (db && Array.isArray(db.manuals)) ? db.manuals : [];
@@ -2520,18 +2775,60 @@ async function executeDirectEditManual(payload) {
         index = manuals.findIndex(m => String(m.id).trim() === manId);
     }
     if (index === -1) throw new Error("ไม่พบคู่มือที่ต้องการแก้ไข");
-    const oldManual = manuals[index];
+    const oldManual = manuals[index] || {};
+
+    let filesArr = [];
+    if (Array.isArray(payload.files)) {
+        filesArr = payload.files;
+    } else if (payload.file_url) {
+        filesArr = [{
+            title: payload.title || 'เอกสารคู่มือ',
+            file_url: payload.file_url,
+            file_type: payload.file_type || 'application/pdf',
+            file_name: payload.file_name || ''
+        }];
+    } else if (Array.isArray(oldManual.files)) {
+        filesArr = oldManual.files;
+    } else if (oldManual.file_url) {
+        filesArr = [{
+            title: oldManual.title || 'เอกสารคู่มือ',
+            file_url: oldManual.file_url,
+            file_type: oldManual.file_type || 'application/pdf',
+            file_name: oldManual.file_name || ''
+        }];
+    }
+
     const updated = {
-        id: payload.id, title: payload.title || "", description: payload.description || "",
-        file_url: oldManual.file_url || "", file_type: payload.file_type || oldManual.file_type,
-        uploaded_at: oldManual.uploaded_at || ""
+        id: payload.id,
+        title: payload.title !== undefined ? payload.title : (oldManual.title || ""),
+        description: payload.description !== undefined ? payload.description : (oldManual.description || ""),
+        machine_id: payload.machine_id !== undefined ? payload.machine_id : (oldManual.machine_id || ""),
+        video_url: payload.video_url !== undefined ? payload.video_url : (oldManual.video_url || ""),
+        files: filesArr,
+        file_url: (filesArr.length > 0 && filesArr[0].file_url) ? filesArr[0].file_url : (payload.file_url || oldManual.file_url || ""),
+        file_type: (filesArr.length > 0 && filesArr[0].file_type) ? filesArr[0].file_type : (payload.file_type || oldManual.file_type || ""),
+        uploaded_at: oldManual.uploaded_at || new Date().toISOString().split('T')[0],
+        updated_at: new Date().toISOString().split('T')[0]
     };
+    
     // อัปเดตเฉพาะรายการนี้ใน Firebase
     await firebase.database().ref('appData/manuals/' + index).set(updated);
     manuals[index] = updated;
     db.manuals = manuals;
     invalidateLocalCache();
     return updated;
+}
+
+async function executeDirectDeleteManual(payload) {
+    const manId = String(payload.id).trim();
+    let manuals = (db && Array.isArray(db.manuals)) ? db.manuals : [];
+    const snapshot = await firebase.database().ref('appData/manuals').get();
+    manuals = ensureArray(snapshot.val());
+    manuals = manuals.filter(m => String(m.id).trim() !== manId);
+    await firebase.database().ref('appData/manuals').set(manuals);
+    db.manuals = manuals;
+    invalidateLocalCache();
+    return { status: 'success' };
 }
 
 function getDefaultUsersList() {
@@ -2545,7 +2842,8 @@ function getDefaultUsersList() {
             role: "ADMIN",
             priceLevel: "A",
             userType: "insource",
-            canApprove: true
+            canApprove: true,
+            allowedViews: ['view-catalog', 'view-pos', 'view-transactions', 'view-add-product', 'view-machines', 'view-mapping', 'view-edit-products', 'view-edit-mapping', 'view-restock', 'view-report', 'view-restock-history', 'view-settings', 'view-manage-manuals', 'view-manual', 'view-user-management']
         }
     ];
 }
@@ -2580,6 +2878,7 @@ async function executeDirectLogin(payload) {
         priceLevel: user.priceLevel || "A",
         userType: user.userType || "insource",
         canApprove: !!user.canApprove,
+        allowedViews: user.allowedViews || (user.role === 'ADMIN' ? ROLE_PERMISSIONS['ADMIN'] : (ROLE_PERMISSIONS[user.role] || ['view-catalog', 'view-manual'])),
         signature: user.signature || ""
     };
 }
@@ -2613,7 +2912,8 @@ async function executeDirectRegister(payload) {
         role: "user",
         priceLevel: "A",
         userType: userType,
-        canApprove: false
+        canApprove: false,
+        allowedViews: ['view-catalog', 'view-manual']
     };
     users.push(newUser);
     await firebase.database().ref('users').set(users);
@@ -2627,7 +2927,17 @@ async function executeDirectGetUsersList(payload) {
         users = getDefaultUsersList();
         await firebase.database().ref('users').set(users);
     }
-    return users;
+    return users.map(u => ({
+        fullName: u.fullName,
+        department: u.department,
+        phone: u.phone,
+        email: u.email,
+        role: u.role,
+        priceLevel: u.priceLevel || "A",
+        userType: u.userType || "insource",
+        canApprove: !!u.canApprove,
+        allowedViews: u.allowedViews || (u.role === 'ADMIN' ? ROLE_PERMISSIONS['ADMIN'] : (ROLE_PERMISSIONS[u.role] || ['view-catalog', 'view-manual']))
+    }));
 }
 
 async function executeDirectUpdateUserByAdmin(payload) {
@@ -2646,6 +2956,9 @@ async function executeDirectUpdateUserByAdmin(payload) {
     users[index].userType = String(payload.newUserType || payload.userType || users[index].userType || "insource").trim();
     if (payload.canApprove !== undefined) {
         users[index].canApprove = !!payload.canApprove;
+    }
+    if (payload.allowedViews !== undefined) {
+        users[index].allowedViews = Array.isArray(payload.allowedViews) ? payload.allowedViews : [];
     }
     
     if (payload.password) {
@@ -3479,16 +3792,13 @@ window.fetch = async function (url, options) {
             const payload = body.payload;
             
             if (BYPASS_ACTIONS.includes(action)) {
-                if (action === 'editManual' && payload && payload.file_url && payload.file_url.indexOf("data:") === 0) {
-                    console.log("[Firebase Bypass] editManual has file payload, letting Apps Script handle it.");
-                } else {
-                    console.log("[Firebase Bypass] Intercepting action: " + action);
-                    const result = await handleActionDirectlyOnFirebase(action, payload);
-                    return new Response(JSON.stringify(result), {
-                        status: 200,
-                        headers: { 'Content-Type': 'application/json' }
-                    });
-                }
+                console.log("[Firebase Bypass] Intercepting action: " + action);
+                const result = await handleActionDirectlyOnFirebase(action, payload);
+                syncToAppsScriptInBackground(action, payload);
+                return new Response(JSON.stringify(result), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' }
+                });
             }
         } catch (e) {
             console.error("Fetch interceptor parse error: ", e);
