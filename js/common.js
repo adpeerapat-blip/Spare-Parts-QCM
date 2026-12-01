@@ -2321,6 +2321,31 @@ function withPromiseTimeout(promise, ms, timeoutMessage = 'หมดเวลา
     });
 }
 
+function normalizeManualMachineIds(payload, oldEntry = null) {
+    let rawIds = null;
+    if (payload && Array.isArray(payload.machine_ids)) {
+        rawIds = payload.machine_ids;
+    } else if (payload && payload.machine_id !== undefined) {
+        rawIds = payload.machine_id ? [payload.machine_id] : [];
+    } else if (oldEntry) {
+        if (Array.isArray(oldEntry.machine_ids)) rawIds = oldEntry.machine_ids;
+        else if (oldEntry.machine_id) rawIds = [oldEntry.machine_id];
+        else rawIds = [];
+    } else {
+        rawIds = [];
+    }
+    const unique = [];
+    const seen = new Set();
+    rawIds.forEach(item => {
+        const s = String(item || '').trim();
+        if (s && !seen.has(s)) {
+            seen.add(s);
+            unique.push(s);
+        }
+    });
+    return unique;
+}
+
 function deduplicateManualsList(list) {
     const arr = ensureArray(list).filter(m => m && m.id);
     const map = new Map();
@@ -2407,11 +2432,14 @@ async function uploadManualViaAppsScript(action, payload) {
     const idx = manuals.findIndex(m => String(m.id).trim() === targetId);
     const oldEntry = idx !== -1 ? manuals[idx] : {};
 
+    const normalizedMachineIds = normalizeManualMachineIds(payload, oldEntry);
+
     const cleanEntry = {
         id: targetId,
         title: payload.title !== undefined ? payload.title : (oldEntry.title || ''),
         description: payload.description !== undefined ? payload.description : (oldEntry.description || ''),
-        machine_id: payload.machine_id !== undefined ? payload.machine_id : (oldEntry.machine_id || ''),
+        machine_ids: normalizedMachineIds,
+        machine_id: normalizedMachineIds[0] || '',
         video_url: payload.video_url !== undefined ? payload.video_url : (oldEntry.video_url || ''),
         files: uploadedFiles,
         file_url: uploadedUrl,
@@ -2883,11 +2911,14 @@ async function executeDirectAddManual(payload) {
         }];
     }
 
+    const normalizedMachineIds = normalizeManualMachineIds(payload, null);
+
     const newManual = {
         id: id,
         title: payload.title || "",
         description: payload.description || "",
-        machine_id: payload.machine_id || "",
+        machine_ids: normalizedMachineIds,
+        machine_id: normalizedMachineIds[0] || "",
         video_url: payload.video_url || "",
         files: filesArr,
         file_url: (filesArr.length > 0 && filesArr[0].file_url) ? filesArr[0].file_url : (payload.file_url || ""),
@@ -2942,11 +2973,14 @@ async function executeDirectEditManual(payload) {
         }];
     }
 
+    const normalizedMachineIds = normalizeManualMachineIds(payload, oldManual);
+
     const updated = {
         id: manId,
         title: payload.title !== undefined ? payload.title : (oldManual.title || ""),
         description: payload.description !== undefined ? payload.description : (oldManual.description || ""),
-        machine_id: payload.machine_id !== undefined ? payload.machine_id : (oldManual.machine_id || ""),
+        machine_ids: normalizedMachineIds,
+        machine_id: normalizedMachineIds[0] || "",
         video_url: payload.video_url !== undefined ? payload.video_url : (oldManual.video_url || ""),
         files: filesArr,
         file_url: (filesArr.length > 0 && filesArr[0].file_url) ? filesArr[0].file_url : (payload.file_url || oldManual.file_url || ""),

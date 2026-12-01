@@ -2369,13 +2369,38 @@ function uploadManualFileToDrive(base64Data, fileName, mimeType, subFolderName) 
   }
 }
 
+function normalizeManualMachineIdsGS(payload, oldEntry) {
+  let raw = [];
+  if (payload && Array.isArray(payload.machine_ids)) {
+    raw = payload.machine_ids;
+  } else if (payload && payload.machine_id !== undefined) {
+    raw = payload.machine_id ? [payload.machine_id] : [];
+  } else if (oldEntry) {
+    if (Array.isArray(oldEntry.machine_ids)) raw = oldEntry.machine_ids;
+    else if (oldEntry.machine_id) raw = [oldEntry.machine_id];
+  }
+  const unique = [];
+  const seen = {};
+  for (let i = 0; i < raw.length; i++) {
+    const s = String(raw[i] || "").trim();
+    if (s && !seen[s]) {
+      seen[s] = true;
+      unique.push(s);
+    }
+  }
+  return unique;
+}
+
 function addManual(payload) {
   initDatabase();
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const sheet = ss.getSheetByName("Manuals");
   const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
   const id = payload.id || ("MAN-" + String(Date.now()).slice(-6));
-  const manualFolderGroup = payload.machine_id || payload.title || "General";
+  const machineIds = normalizeManualMachineIdsGS(payload, null);
+  const primaryMachineId = machineIds.length > 0 ? machineIds[0] : "";
+  // หากผูกหลายเครื่อง ให้ตั้งชื่อโฟลเดอร์ตามชื่อกลุ่มคู่มือ เพื่อให้เก็บไฟล์รวมกันเป็นระเบียบ
+  const manualFolderGroup = (machineIds.length === 1 ? machineIds[0] : (payload.title || primaryMachineId)) || "General";
   
   let files = Array.isArray(payload.files) ? payload.files : [];
   if (files.length > 0) {
@@ -2412,7 +2437,8 @@ function addManual(payload) {
       id: id,
       title: payload.title || "",
       description: payload.description || "",
-      machine_id: payload.machine_id || "",
+      machine_ids: machineIds,
+      machine_id: primaryMachineId,
       video_url: payload.video_url || "",
       files: files,
       file_url: fileUrl,
@@ -2426,7 +2452,7 @@ function addManual(payload) {
     Logger.log("Firebase sync addManual error: " + err.toString());
   }
   
-  return { id: id, file_url: fileUrl, files: files };
+  return { id: id, file_url: fileUrl, files: files, machine_ids: machineIds, machine_id: primaryMachineId };
 }
 
 function editManual(payload) {
@@ -2435,7 +2461,8 @@ function editManual(payload) {
   const sheet = ss.getSheetByName("Manuals");
   const targetId = String(payload.id).trim();
   const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
-  const manualFolderGroup = payload.machine_id || payload.title || "General";
+  const rawMachineIds = normalizeManualMachineIdsGS(payload, null);
+  const manualFolderGroup = (rawMachineIds.length === 1 ? rawMachineIds[0] : (payload.title || rawMachineIds[0])) || "General";
   
   let files = Array.isArray(payload.files) ? payload.files : [];
   if (files.length > 0) {
@@ -2467,16 +2494,19 @@ function editManual(payload) {
   }
 
   // Sync Firebase (Deduplicate by id)
+  let finalMachineIds = rawMachineIds;
   try {
     const rawFb = getFirebaseData("appData/manuals") || [];
     const list = Array.isArray(rawFb) ? rawFb : [];
     const oldEntry = list.find(function(m) { return m && String(m.id || "").trim() === targetId; }) || {};
+    finalMachineIds = normalizeManualMachineIdsGS(payload, oldEntry);
     const fbManuals = list.filter(function(m) { return m && String(m.id || "").trim() !== targetId; });
     const updatedEntry = {
       id: targetId,
       title: payload.title !== undefined ? payload.title : (oldEntry.title || ""),
       description: payload.description !== undefined ? payload.description : (oldEntry.description || ""),
-      machine_id: payload.machine_id !== undefined ? payload.machine_id : (oldEntry.machine_id || ""),
+      machine_ids: finalMachineIds,
+      machine_id: finalMachineIds[0] || "",
       video_url: payload.video_url !== undefined ? payload.video_url : (oldEntry.video_url || ""),
       files: files.length > 0 ? files : (oldEntry.files || []),
       file_url: fileUrl || oldEntry.file_url || "",
@@ -2490,7 +2520,7 @@ function editManual(payload) {
     Logger.log("Firebase sync editManual error: " + err.toString());
   }
 
-  return { status: "success", id: targetId, file_url: fileUrl, files: files };
+  return { status: "success", id: targetId, file_url: fileUrl, files: files, machine_ids: finalMachineIds, machine_id: finalMachineIds[0] || "" };
 }
 
 function deleteManual(id) {

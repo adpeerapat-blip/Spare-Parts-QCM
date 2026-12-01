@@ -508,7 +508,7 @@
 
                     const isCancelledM = m.note && (m.note.trim() === 'ยกเลิกใช้' || m.note.includes('ยกเลิกใช้'));
 
-                                const mManualsCount = (db && Array.isArray(db.manuals)) ? db.manuals.filter(man => String(man.machine_id || '').trim() === String(m.id).trim()).length : 0;
+                                const mManualsCount = (db && Array.isArray(db.manuals)) ? db.manuals.filter(man => isManualLinkedToMachine(man, m)).length : 0;
 
                                 let card = `
                         <div onclick="${clickAction}" class="${isCancelledM ? 'bg-red-50/20 border-red-200 hover:border-red-300' : 'bg-white border-gray-200 hover:border-purple-300'} rounded-2xl shadow-sm border overflow-hidden hover:shadow-lg transition-all duration-300 group flex flex-col h-full transform hover:-translate-y-1 cursor-pointer">
@@ -2607,17 +2607,59 @@
             return url;
         }
 
+        function getManualMachineIds(man) {
+            if (!man) return [];
+            let raw = [];
+            if (Array.isArray(man.machine_ids) && man.machine_ids.length > 0) {
+                raw = man.machine_ids;
+            } else if (man.machine_id) {
+                raw = Array.isArray(man.machine_id) ? man.machine_id : [man.machine_id];
+            }
+            const unique = [];
+            const seen = new Set();
+            raw.forEach(item => {
+                const s = String(item || '').trim();
+                if (s && !seen.has(s)) {
+                    seen.add(s);
+                    unique.push(s);
+                }
+            });
+            return unique;
+        }
+
+        function isManualLinkedToMachine(man, machineObjOrId) {
+            const ids = getManualMachineIds(man);
+            if (ids.length === 0) return false;
+            const targetId = (typeof machineObjOrId === 'object' && machineObjOrId !== null)
+                ? String(machineObjOrId.id || '').trim()
+                : String(machineObjOrId || '').trim();
+            const targetName = (typeof machineObjOrId === 'object' && machineObjOrId !== null && machineObjOrId.name)
+                ? String(machineObjOrId.name).trim()
+                : '';
+            return ids.some(mid => mid === targetId || (targetName && mid === targetName));
+        }
+
+        function renderManualMachineBadges(man, machinesMap) {
+            const ids = getManualMachineIds(man);
+            if (ids.length === 0) return '';
+            const maxVisible = 3;
+            const names = ids.map(id => machinesMap.get(id) || id);
+            const visibleChips = names.slice(0, maxVisible).map(name =>
+                `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md"><i class="fa-solid fa-industry text-[10px]"></i> ${escapeHTML(name)}</span>`
+            ).join('');
+            const moreChip = names.length > maxVisible
+                ? `<span class="inline-flex items-center gap-1 text-[11px] font-bold text-purple-800 bg-purple-100 border border-purple-300 px-2 py-0.5 rounded-md" title="${escapeHTML(names.join(', '))}">+${names.length - maxVisible} เครื่อง</span>`
+                : '';
+            return visibleChips + moreChip;
+        }
+
         function renderMachineDetailManuals(m) {
             const manualsListEl = document.getElementById('mdm_manuals_list');
             const badgeEl = document.getElementById('mdm_manuals_count_badge');
             if (!manualsListEl) return;
 
             const allManuals = getManualsData() || [];
-            const manuals = allManuals.filter(man => {
-                if (!man.machine_id) return false;
-                const mid = String(man.machine_id).trim();
-                return mid === String(m.id).trim() || (m.name && mid === String(m.name).trim());
-            });
+            const manuals = allManuals.filter(man => isManualLinkedToMachine(man, m));
 
             if (badgeEl) badgeEl.innerText = `${manuals.length} รายการ`;
 
@@ -2708,11 +2750,7 @@
             }
 
             tbody.innerHTML = manuals.map((m, idx) => {
-                let machineBadge = '';
-                if (m.machine_id) {
-                    const mName = machinesMap.get(String(m.machine_id).trim()) || m.machine_id;
-                    machineBadge = `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md"><i class="fa-solid fa-industry text-[10px]"></i> ${escapeHTML(mName)}</span>`;
-                }
+                const machineBadge = renderManualMachineBadges(m, machinesMap);
 
                 let videoBadge = (m.video_url && String(m.video_url).trim()) ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md"><i class="fa-brands fa-youtube text-[10px]"></i> VDO</span>` : '';
                 
@@ -2761,11 +2799,14 @@
                 db.machines.forEach(m => machinesMap.set(String(m.id).trim(), (m.name || '').toLowerCase()));
             }
             const filtered = manuals.filter(m => {
-                const mName = (m.machine_id ? machinesMap.get(String(m.machine_id).trim()) : '') || '';
+                const linkedIds = getManualMachineIds(m);
+                const matchesMachine = linkedIds.some(mid =>
+                    mid.toLowerCase().includes(query) ||
+                    (machinesMap.get(mid) || '').includes(query)
+                );
                 return (m.title && m.title.toLowerCase().includes(query)) ||
                     (m.description && m.description.toLowerCase().includes(query)) ||
-                    (m.machine_id && String(m.machine_id).toLowerCase().includes(query)) ||
-                    mName.includes(query);
+                    matchesMachine;
             });
             renderPublicManualsTable(filtered);
         }
@@ -2800,11 +2841,7 @@
             }
 
             tbody.innerHTML = manuals.map((m, idx) => {
-                let machineBadge = '';
-                if (m.machine_id) {
-                    const mName = machinesMap.get(String(m.machine_id).trim()) || m.machine_id;
-                    machineBadge = `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md"><i class="fa-solid fa-industry text-[10px]"></i> ${escapeHTML(mName)}</span>`;
-                }
+                const machineBadge = renderManualMachineBadges(m, machinesMap);
 
                 let videoBadge = (m.video_url && String(m.video_url).trim()) ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md"><i class="fa-brands fa-youtube text-[10px]"></i> VDO</span>` : '';
                 
@@ -2863,11 +2900,14 @@
                 db.machines.forEach(m => machinesMap.set(String(m.id).trim(), (m.name || '').toLowerCase()));
             }
             const filtered = manuals.filter(m => {
-                const mName = (m.machine_id ? machinesMap.get(String(m.machine_id).trim()) : '') || '';
+                const linkedIds = getManualMachineIds(m);
+                const matchesMachine = linkedIds.some(mid =>
+                    mid.toLowerCase().includes(query) ||
+                    (machinesMap.get(mid) || '').includes(query)
+                );
                 return (m.title && m.title.toLowerCase().includes(query)) ||
                     (m.description && m.description.toLowerCase().includes(query)) ||
-                    (m.machine_id && String(m.machine_id).toLowerCase().includes(query)) ||
-                    mName.includes(query);
+                    matchesMachine;
             });
             renderManageManualsTable(filtered);
         }
@@ -2931,24 +2971,104 @@
             }
         }
 
+        let selectedManualMachineIds = new Set();
+
+        function renderManualMachinesPickerUI() {
+            const chipsContainer = document.getElementById('manual_machines_selected_chips');
+            const checklistContainer = document.getElementById('manual_machines_checklist');
+            const countBadge = document.getElementById('manual_machines_selected_count');
+            const clearBtn = document.getElementById('btnClearManualMachines');
+            const searchQuery = (document.getElementById('manual_machine_search_input')?.value || '').toLowerCase().trim();
+            const machines = (db && Array.isArray(db.machines)) ? db.machines : [];
+
+            const machinesMap = new Map();
+            machines.forEach(m => machinesMap.set(String(m.id).trim(), m.name || m.id));
+
+            // 1. อัปเดตตัวนับและปุ่มล้าง
+            const selArr = Array.from(selectedManualMachineIds);
+            if (countBadge) {
+                countBadge.innerText = `เลือกแล้ว ${selArr.length} เครื่อง`;
+                countBadge.classList.toggle('hidden', selArr.length === 0);
+            }
+            if (clearBtn) {
+                clearBtn.classList.toggle('hidden', selArr.length === 0);
+            }
+
+            // 2. เรนเดอร์ชิปเครื่องจักรที่เลือกแล้ว
+            if (chipsContainer) {
+                chipsContainer.innerHTML = selArr.map(mid => {
+                    const mName = machinesMap.get(mid) || mid;
+                    return `
+                        <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-700 bg-purple-100/80 border border-purple-200 px-2.5 py-1 rounded-lg">
+                            <i class="fa-solid fa-industry text-[10px] text-purple-600"></i>
+                            <span class="max-w-[200px] truncate">${escapeHTML(mName)}</span>
+                            <button type="button" onclick="toggleManualMachineSelection('${escapeForJS(mid)}')" class="text-purple-500 hover:text-red-600 transition ml-0.5" title="นำออก">
+                                <i class="fa-solid fa-xmark text-xs"></i>
+                            </button>
+                        </span>
+                    `;
+                }).join('');
+            }
+
+            // 3. เรนเดอร์รายการเครื่องจักรให้ติ๊กเลือก
+            if (checklistContainer) {
+                const filtered = machines.filter(m => {
+                    if (!searchQuery) return true;
+                    return String(m.id || '').toLowerCase().includes(searchQuery) ||
+                        String(m.name || '').toLowerCase().includes(searchQuery);
+                });
+
+                if (filtered.length === 0) {
+                    checklistContainer.innerHTML = `<div class="py-4 text-center text-xs text-gray-400">ไม่พบเครื่องจักรที่ค้นหา</div>`;
+                    return;
+                }
+
+                checklistContainer.innerHTML = filtered.map(m => {
+                    const mid = String(m.id).trim();
+                    const checked = selectedManualMachineIds.has(mid);
+                    return `
+                        <label class="flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer transition text-xs border ${checked ? 'bg-purple-50 border-purple-300 text-purple-900 font-semibold' : 'bg-white border-transparent hover:bg-slate-100 text-slate-700'}">
+                            <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleManualMachineSelection('${escapeForJS(mid)}')" class="rounded text-purple-600 focus:ring-purple-500 w-4 h-4 flex-shrink-0 cursor-pointer">
+                            <span class="truncate flex-1"><span class="font-mono text-[11px] text-slate-400 mr-1">[${escapeHTML(m.id)}]</span>${escapeHTML(m.name)}</span>
+                        </label>
+                    `;
+                }).join('');
+            }
+        }
+
+        function toggleManualMachineSelection(machineId) {
+            const mid = String(machineId || '').trim();
+            if (!mid) return;
+            if (selectedManualMachineIds.has(mid)) {
+                selectedManualMachineIds.delete(mid);
+            } else {
+                selectedManualMachineIds.add(mid);
+            }
+            renderManualMachinesPickerUI();
+        }
+
+        function clearManualMachineSelections() {
+            selectedManualMachineIds.clear();
+            renderManualMachinesPickerUI();
+        }
+
+        function filterManualMachinesPicker() {
+            renderManualMachinesPickerUI();
+        }
+
         function openUploadManualModal(manualId = null, preselectedMachineId = null) {
             const modal = document.getElementById('uploadManualModal');
             const titleEl = document.getElementById('uploadManualModalTitle');
             const form = document.getElementById('formManual');
-            const machineSelect = document.getElementById('manual_machine_id_input');
             const filesContainer = document.getElementById('manual_files_container');
+            const searchInput = document.getElementById('manual_machine_search_input');
             if (!modal || !form) return;
 
             form.reset();
             document.getElementById('manual_id_input').value = '';
             if (filesContainer) filesContainer.innerHTML = '';
-
-            // Populate machines dropdown
-            if (machineSelect) {
-                const machines = (db && Array.isArray(db.machines)) ? db.machines : [];
-                machineSelect.innerHTML = '<option value="">-- ไม่ผูกกับเครื่องจักร (คู่มือทั่วไป) --</option>' +
-                    machines.map(m => `<option value="${escapeHTML(m.id)}">[${escapeHTML(m.id)}] ${escapeHTML(m.name)}</option>`).join('');
-            }
+            if (searchInput) searchInput.value = '';
+            selectedManualMachineIds = new Set();
 
             if (manualId) {
                 const manual = getManualsData().find(m => String(m.id) === String(manualId));
@@ -2959,9 +3079,7 @@
                     document.getElementById('manual_desc_input').value = manual.description || '';
                     document.getElementById('manual_video_url_input').value = manual.video_url || '';
                     
-                    if (machineSelect) {
-                        machineSelect.value = manual.machine_id || '';
-                    }
+                    getManualMachineIds(manual).forEach(mid => selectedManualMachineIds.add(mid));
 
                     // Load files
                     if (Array.isArray(manual.files) && manual.files.length > 0) {
@@ -2981,13 +3099,14 @@
                 }
             } else {
                 titleEl.innerHTML = `<i class="fa-solid fa-cloud-arrow-up text-purple-600 mr-2"></i>อัพโหลดคู่มือ`;
-                if (preselectedMachineId && machineSelect) {
-                    machineSelect.value = preselectedMachineId;
+                if (preselectedMachineId) {
+                    selectedManualMachineIds.add(String(preselectedMachineId).trim());
                 }
                 // Preload standard default topics from mockup
                 DEFAULT_MANUAL_TOPICS.forEach(topic => addManualFileRow(topic));
             }
 
+            renderManualMachinesPickerUI();
             modal.classList.remove('hidden');
             document.body.style.overflow = 'hidden';
         }
@@ -3007,7 +3126,8 @@
             const manualId = document.getElementById('manual_id_input').value;
             const title = document.getElementById('manual_title_input').value.trim();
             const description = document.getElementById('manual_desc_input').value.trim();
-            const machineId = document.getElementById('manual_machine_id_input')?.value || '';
+            const machineIds = Array.from(selectedManualMachineIds);
+            const machineId = machineIds[0] || '';
             const videoUrl = document.getElementById('manual_video_url_input')?.value.trim() || '';
 
             if (!title) {
@@ -3083,6 +3203,7 @@
                     id: targetId,
                     title: title,
                     description: description,
+                    machine_ids: machineIds,
                     machine_id: machineId,
                     video_url: videoUrl,
                     files: processedFiles,
@@ -3209,9 +3330,15 @@
             if (!modal) return;
 
             let linkedMachineName = '';
-            if (manual.machine_id) {
-                const mObj = (db && Array.isArray(db.machines)) ? db.machines.find(x => String(x.id).trim() === String(manual.machine_id).trim()) : null;
-                linkedMachineName = mObj ? ` [เครื่อง: ${mObj.name}]` : ` [เครื่อง: ${manual.machine_id}]`;
+            const linkedIds = getManualMachineIds(manual);
+            if (linkedIds.length > 0) {
+                const linkedNames = linkedIds.map(mid => {
+                    const mObj = (db && Array.isArray(db.machines)) ? db.machines.find(x => String(x.id).trim() === mid) : null;
+                    return mObj ? mObj.name : mid;
+                });
+                linkedMachineName = linkedNames.length <= 2
+                    ? ` [เครื่อง: ${linkedNames.join(', ')}]`
+                    : ` [ใช้ร่วมกับ ${linkedNames.length} เครื่อง]`;
             }
 
             titleEl.innerText = (manual.title || 'คู่มือการใช้งาน') + linkedMachineName;
