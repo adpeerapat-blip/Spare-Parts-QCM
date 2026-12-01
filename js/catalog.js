@@ -3018,6 +3018,24 @@
             const rowElements = document.querySelectorAll('#manual_files_container .manual-file-row');
             const processedFiles = [];
 
+            // ตรวจสอบขนาดไฟล์ก่อนอ่าน (รองรับสูงสุด 25MB ต่อไฟล์ / รวมไม่เกิน 35MB)
+            let totalBytes = 0;
+            for (const row of rowElements) {
+                const fileInput = row.querySelector('.manual-file-input');
+                if (fileInput && fileInput.files && fileInput.files[0]) {
+                    const f = fileInput.files[0];
+                    if (f.size > 25 * 1024 * 1024) {
+                        showToast(`ไฟล์ "${f.name}" มีขนาดใหญ่เกิน 25 MB (${(f.size / (1024 * 1024)).toFixed(1)} MB) กรุณาลดขนาดไฟล์ก่อนอัพโหลด`, "error");
+                        return;
+                    }
+                    totalBytes += f.size;
+                }
+            }
+            if (totalBytes > 35 * 1024 * 1024) {
+                showToast(`ขนาดไฟล์รวมใหญ่เกิน 35 MB (${(totalBytes / (1024 * 1024)).toFixed(1)} MB) กรุณาแบ่งอัพโหลดทีละไฟล์`, "error");
+                return;
+            }
+
             showLoading(manualId ? 'กำลังบันทึกการแก้ไขคู่มือ...' : 'กำลังอัพโหลดคู่มือ...');
 
             try {
@@ -3059,6 +3077,8 @@
                 }
 
                 let targetId = manualId || ('MAN-' + String(Date.now()).slice(-6));
+                // หลีกเลี่ยงการส่ง Base64 ซ้ำซ้อนใน file_url (ส่งเฉพาะใน files เพื่อลดขนาดลง 50% และป้องกันการอัพโหลดซ้ำ 2 รอบ)
+                const firstFileUrl = processedFiles.length > 0 ? processedFiles[0].file_url : '';
                 const payload = {
                     id: targetId,
                     title: title,
@@ -3066,18 +3086,25 @@
                     machine_id: machineId,
                     video_url: videoUrl,
                     files: processedFiles,
-                    file_url: processedFiles.length > 0 ? processedFiles[0].file_url : '',
+                    file_url: (firstFileUrl && !String(firstFileUrl).startsWith('data:')) ? firstFileUrl : '',
                     file_type: processedFiles.length > 0 ? processedFiles[0].file_type : 'application/pdf'
                 };
 
-                // Call direct Firebase / Apps Script handler
+                // Call Apps Script / Firebase handler
+                let resData;
                 if (typeof callAppsScript === 'function') {
-                    await callAppsScript(manualId ? 'editManual' : 'addManual', payload);
+                    resData = await callAppsScript(manualId ? 'editManual' : 'addManual', payload);
                 } else {
-                    await fetch(API_URL, {
+                    const resp = await fetch(API_URL, {
                         method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                         body: JSON.stringify({ action: manualId ? 'editManual' : 'addManual', payload: payload })
                     });
+                    resData = await resp.json();
+                }
+
+                if (resData && resData.status === 'error') {
+                    throw new Error(resData.message || 'ไม่สามารถบันทึกคู่มือได้');
                 }
 
                 hideLoading();
@@ -3372,7 +3399,10 @@
             }
 
             if (fileType.includes('image') || fileUrl.startsWith('data:image/')) {
-                container.innerHTML = `<img src="${escapeHTML(fileUrl)}" alt="${escapeHTML(item.title)}" class="max-h-full max-w-full object-contain rounded-2xl shadow-lg border border-slate-200 bg-white">`;
+                const imgSrc = (typeof formatImageUrl === 'function' && fileUrl.includes('drive.google.com'))
+                    ? formatImageUrl(fileUrl, 1600)
+                    : fileUrl;
+                container.innerHTML = `<img src="${escapeHTML(imgSrc)}" alt="${escapeHTML(item.title)}" class="max-h-full max-w-full object-contain rounded-2xl shadow-lg border border-slate-200 bg-white">`;
             } else {
                 container.innerHTML = `<iframe src="${escapeHTML(displayUrl)}" class="w-full h-full rounded-2xl border border-slate-200 bg-white shadow-inner" style="min-height: 520px;" frameborder="0" allow="autoplay"></iframe>`;
             }

@@ -5,10 +5,94 @@ const JSON_FOLDER_ID = '1d_Dt0hc52WFN_lqh2lO7iqSHWAqkTy83';
 const FIREBASE_URL = 'https://pricelist-qcm-default-rtdb.asia-southeast1.firebasedatabase.app/';
 const FIREBASE_SECRET = ''; // ใส่ Database Secret หากมีการล็อกสิทธิ์เขียนไว้ (ถ้าตั้ง Rules เป็น .write: true ไม่ต้องใส่)
 
-// ฟังก์ชันสำหรับกด "เรียกใช้" (Run) ใน Apps Script เพื่อขออนุญาตสิทธิ์ Google Drive และ Sheets
+// โครงสร้างโฟลเดอร์ย่อยใน Google Drive (สร้างให้อัตโนมัติเมื่อมีการใช้งาน)
+const DRIVE_SUBFOLDERS = {
+  PRODUCTS: 'Products_Images',   // รูปภาพอะไหล่
+  MACHINES: 'Machines_Images',   // รูปภาพเครื่องจักร
+  MANUALS: 'Manuals',            // คู่มือการใช้งาน (ด้านในจะแยกโฟลเดอร์ย่อยตามเครื่องจักร/ชื่อกลุ่มให้อัตโนมัติ)
+  JSON: 'System_JSON'            // ไฟล์ข้อมูลระบบและไฟล์สำรอง JSON
+};
+
+// ทำความสะอาดชื่อโฟลเดอร์/ไฟล์ให้ปลอดภัยบน Google Drive
+function sanitizeDriveName(name, fallback) {
+  const cleaned = String(name || "").replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim();
+  return cleaned ? cleaned.substring(0, 80) : (fallback || "General");
+}
+
+// ดึงหรือสร้างโฟลเดอร์ย่อยตามลำดับชั้น (เช่น ['Manuals', 'PRO SCRUB 5'])
+function getOrCreateDriveSubFolder(pathParts, rootFolderId) {
+  let currentFolder;
+  try {
+    currentFolder = DriveApp.getFolderById(rootFolderId || DRIVE_FOLDER_ID);
+  } catch (fe) {
+    Logger.log("getFolderById error, fallback to root: " + fe.toString());
+    currentFolder = DriveApp.getRootFolder();
+  }
+  const parts = Array.isArray(pathParts) ? pathParts : (pathParts ? [pathParts] : []);
+  for (let i = 0; i < parts.length; i++) {
+    const folderName = sanitizeDriveName(parts[i], "");
+    if (!folderName) continue;
+    const iter = currentFolder.getFoldersByName(folderName);
+    if (iter.hasNext()) {
+      currentFolder = iter.next();
+    } else {
+      currentFolder = currentFolder.createFolder(folderName);
+    }
+  }
+  return currentFolder;
+}
+
+// ค้นหาไฟล์ JSON ในโฟลเดอร์ System_JSON (ถ้ายังไม่มี ให้ค้นหาในโฟลเดอร์หลักเดิมเพื่อรองรับไฟล์เก่า)
+function findJsonFileInDrive(fileName) {
+  const jsonFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.JSON], JSON_FOLDER_ID);
+  let files = jsonFolder.getFilesByName(fileName);
+  if (files.hasNext()) return files.next();
+  try {
+    const rootFolder = DriveApp.getFolderById(JSON_FOLDER_ID);
+    files = rootFolder.getFilesByName(fileName);
+    if (files.hasNext()) return files.next();
+  } catch (_) {}
+  return null;
+}
+
+// บันทึกไฟล์ JSON ลงโฟลเดอร์ System_JSON (พร้อมย้ายไฟล์เดิมจาก root เข้าโฟลเดอร์ให้อัตโนมัติโดยไม่เปลี่ยน File ID)
+function saveJsonFileToDrive(fileName, content, sharePublic) {
+  const jsonFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.JSON], JSON_FOLDER_ID);
+  let files = jsonFolder.getFilesByName(fileName);
+  let file = null;
+  if (files.hasNext()) {
+    file = files.next();
+    file.setContent(content);
+  } else {
+    try {
+      const rootFolder = DriveApp.getFolderById(JSON_FOLDER_ID);
+      const rootFiles = rootFolder.getFilesByName(fileName);
+      if (rootFiles.hasNext()) {
+        file = rootFiles.next();
+        file.setContent(content);
+        try { file.moveTo(jsonFolder); } catch (_) {}
+      }
+    } catch (_) {}
+    if (!file) {
+      file = jsonFolder.createFile(fileName, content, MimeType.PLAIN_TEXT);
+    }
+  }
+  if (sharePublic && file) {
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (_) {}
+  }
+  return file;
+}
+
+// ฟังก์ชันสำหรับกด "เรียกใช้" (Run) ใน Apps Script เพื่อขออนุญาตสิทธิ์ Google Drive และ Sheets พร้อมสร้างโฟลเดอร์ย่อย
 function authorizeDrive() {
   const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
-  Logger.log("สิทธิ์ Google Drive พร้อมใช้งาน: เข้าถึงโฟลเดอร์ " + folder.getName());
+  getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.PRODUCTS], DRIVE_FOLDER_ID);
+  getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.MACHINES], DRIVE_FOLDER_ID);
+  getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.MANUALS], DRIVE_FOLDER_ID);
+  getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.JSON], JSON_FOLDER_ID);
+  Logger.log("สิทธิ์ Google Drive พร้อมใช้งาน และสร้างโฟลเดอร์ย่อยครบถ้วนใน: " + folder.getName());
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   Logger.log("สิทธิ์ Google Sheets พร้อมใช้งาน: เข้าถึงชีต " + ss.getName());
 }
@@ -403,15 +487,7 @@ function rebuildAndSaveAppDataJson(throwError = false) {
   };
 
   try {
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-    const files = folder.getFilesByName("app_data.json");
-    const content = JSON.stringify(appData);
-    if (files.hasNext()) {
-      const file = files.next();
-      file.setContent(content);
-    } else {
-      folder.createFile("app_data.json", content, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("app_data.json", JSON.stringify(appData), false);
   } catch (e) {
     Logger.log("rebuildAndSaveAppDataJson error: " + e.toString());
   }
@@ -541,24 +617,31 @@ function patchFirebaseData(path, data) {
   }
 }
 
-// ฟังก์ชันอัปโหลดภาพและสร้างลิงก์ lh3
-function uploadImageAndGetLh3Url(base64Data, fileName) {
+// ฟังก์ชันอัปโหลดภาพและสร้างลิงก์ lh3 (จัดเก็บแยกโฟลเดอร์ย่อยตามประเภท เช่น Products_Images / Machines_Images)
+function uploadImageAndGetLh3Url(base64Data, fileName, subFolderPath) {
   if (!base64Data) return "";
   let base64 = String(base64Data);
+  let mimeType = "image/jpeg";
   if (base64.indexOf(',') !== -1) {
+    const header = base64.split(',')[0];
+    const m = header.match(/data:(.*?);base64/i);
+    if (m && m[1]) mimeType = m[1];
     base64 = base64.split(',')[1];
   }
   base64 = base64.replace(/\s/g, ''); // ตัดช่องว่างและขึ้นบรรทัดใหม่ออก ป้องกัน base64Decode error
   const decoded = Utilities.base64Decode(base64);
-  const blob = Utilities.newBlob(decoded, "image/jpeg", fileName); 
+  const safeFileName = sanitizeDriveName(fileName, "IMG_" + Date.now() + ".jpg");
+  const blob = Utilities.newBlob(decoded, mimeType, safeFileName); 
   
-  let folder;
-  try {
-    folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
-  } catch (fe) {
-    Logger.log("getFolderById error, fallback to root: " + fe.toString());
-    folder = DriveApp.getRootFolder();
+  // เลือกโฟลเดอร์ย่อยอัตโนมัติ (ถ้าไม่ได้ระบุมา จะเช็คจากชื่อไฟล์ MC_/IMG_MACH_ -> Machines_Images, นอกนั้น -> Products_Images)
+  let targetPath = subFolderPath;
+  if (!targetPath) {
+    const upperName = safeFileName.toUpperCase();
+    targetPath = (upperName.indexOf('MC_') === 0 || upperName.indexOf('IMG_MACH_') === 0)
+      ? [DRIVE_SUBFOLDERS.MACHINES]
+      : [DRIVE_SUBFOLDERS.PRODUCTS];
   }
+  const folder = getOrCreateDriveSubFolder(targetPath, DRIVE_FOLDER_ID);
   
   const file = folder.createFile(blob);
   
@@ -605,7 +688,7 @@ function addProduct(data) {
   if (data.imageBase64) {
     try {
       const fileName = "IMG_" + data.id + "_" + new Date().getTime() + ".jpg";
-      imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName);
+      imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName, [DRIVE_SUBFOLDERS.PRODUCTS]);
     } catch (e) {
       Logger.log("Image upload error in addProduct: " + e.toString());
     }
@@ -646,7 +729,7 @@ function editProduct(data) {
     if (data.imageBase64) {
       try {
         const fileName = "IMG_" + data.id + "_" + new Date().getTime() + ".jpg";
-        imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName);
+        imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName, [DRIVE_SUBFOLDERS.PRODUCTS]);
       } catch (e) {
         Logger.log("Image upload error in editProduct: " + e.toString());
       }
@@ -728,7 +811,7 @@ function addMachine(data) {
   if (data.imageBase64) {
     try {
       const fileName = 'MC_' + data.id + '_' + new Date().getTime() + '.jpg';
-      imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName);
+      imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName, [DRIVE_SUBFOLDERS.MACHINES]);
     } catch (e) {
       Logger.log("Image upload error in addMachine: " + e.toString());
     }
@@ -763,7 +846,7 @@ function editMachine(data) {
       if (data.imageBase64) {
         try {
           const fileName = 'MC_' + data.id + '_' + new Date().getTime() + '.jpg';
-          imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName);
+          imageUrl = uploadImageAndGetLh3Url(data.imageBase64, fileName, [DRIVE_SUBFOLDERS.MACHINES]);
         } catch (e) {
           Logger.log("Image upload error in editMachine: " + e.toString());
         }
@@ -840,10 +923,8 @@ function deleteMapping(data) {
 // ดึงข้อมูล Mapping จาก JSON
 function getMappingsFromJson() {
   try {
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-    const files = folder.getFilesByName("mappings.json");
-    if (files.hasNext()) {
-      const file = files.next();
+    const file = findJsonFileInDrive("mappings.json");
+    if (file) {
       const content = file.getBlob().getDataAsString();
       return JSON.parse(content) || [];
     } else {
@@ -875,14 +956,7 @@ function getMappingsFromJson() {
 // บันทึกข้อมูล Mapping ลง JSON
 function saveMappingsToJson(mappings) {
   try {
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-    const files = folder.getFilesByName("mappings.json");
-    const content = JSON.stringify(mappings);
-    if (files.hasNext()) {
-      files.next().setContent(content);
-    } else {
-      folder.createFile("mappings.json", content, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("mappings.json", JSON.stringify(mappings), false);
   } catch (e) {
     throw new Error("บันทึกการจับคู่ลง JSON ล้มเหลว: " + e.message);
   }
@@ -917,10 +991,8 @@ function saveSettings(settings) {
 
 function getLotsFromJson() {
   try {
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-    const files = folder.getFilesByName("lots.json");
-    if (files.hasNext()) {
-      const file = files.next();
+    const file = findJsonFileInDrive("lots.json");
+    if (file) {
       return JSON.parse(file.getBlob().getDataAsString()) || [];
     } else {
       return initLotsFromJson();
@@ -933,14 +1005,7 @@ function getLotsFromJson() {
 
 function saveLotsToJson(lots) {
   try {
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-    const files = folder.getFilesByName("lots.json");
-    const content = JSON.stringify(lots);
-    if (files.hasNext()) {
-      files.next().setContent(content);
-    } else {
-      folder.createFile("lots.json", content, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("lots.json", JSON.stringify(lots), false);
   } catch (e) {
     throw new Error("บันทึกข้อมูล Lot ล้มเหลว: " + e.message);
   }
@@ -992,10 +1057,8 @@ function initLotsFromJson() {
 
 function getTransactionsFromJson() {
   try {
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-    const files = folder.getFilesByName("transactions.json");
-    if (files.hasNext()) {
-      const file = files.next();
+    const file = findJsonFileInDrive("transactions.json");
+    if (file) {
       return JSON.parse(file.getBlob().getDataAsString()) || [];
     } else {
       return migrateTransactionsToJson();
@@ -1008,14 +1071,7 @@ function getTransactionsFromJson() {
 
 function saveTransactionsToJson(transactions) {
   try {
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-    const files = folder.getFilesByName("transactions.json");
-    const content = JSON.stringify(transactions);
-    if (files.hasNext()) {
-      files.next().setContent(content);
-    } else {
-      folder.createFile("transactions.json", content, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("transactions.json", JSON.stringify(transactions), false);
   } catch (e) {
     throw new Error("บันทึกประวัติการเบิกลง JSON ล้มเหลว: " + e.message);
   }
@@ -1610,10 +1666,8 @@ function deleteTransaction(payload) {
 // ===== User Management (JSON in Google Drive) =====
 
 function getUsersJSON() {
-  const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-  const files = folder.getFilesByName("users.json");
-  if (files.hasNext()) {
-    const file = files.next();
+  const file = findJsonFileInDrive("users.json");
+  if (file) {
     const content = file.getBlob().getDataAsString("UTF-8");
     try {
       return JSON.parse(content);
@@ -1622,8 +1676,7 @@ function getUsersJSON() {
     }
   } else {
     const defaultUsers = getDefaultUsersList();
-    const file = folder.createFile("users.json", JSON.stringify(defaultUsers), MimeType.PLAIN_TEXT);
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    saveJsonFileToDrive("users.json", JSON.stringify(defaultUsers), true);
     return defaultUsers;
   }
 }
@@ -1643,15 +1696,7 @@ function getDefaultUsersList() {
 }
 
 function saveUsersJSON(users) {
-  const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
-  const files = folder.getFilesByName("users.json");
-  if (files.hasNext()) {
-    const file = files.next();
-    file.setContent(JSON.stringify(users));
-  } else {
-    const file = folder.createFile("users.json", JSON.stringify(users), MimeType.PLAIN_TEXT);
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  }
+  saveJsonFileToDrive("users.json", JSON.stringify(users), true);
 }
 
 function hashPassword(password) {
@@ -2279,8 +2324,8 @@ function syncErpStock(payload) {
 
 // ===== Manual Management Functions =====
 
-// ฟังก์ชันอัปโหลดไฟล์คู่มือ (PDF หรือ รูปภาพ) ลงใน Google Drive
-function uploadManualFileToDrive(base64Data, fileName, mimeType) {
+// ฟังก์ชันอัปโหลดไฟล์คู่มือ (PDF หรือ รูปภาพ) ลงใน Google Drive แยกโฟลเดอร์ย่อย Manuals/<ชื่อเครื่องจักรหรือกลุ่ม>
+function uploadManualFileToDrive(base64Data, fileName, mimeType, subFolderName) {
   try {
     if (!base64Data) return "";
     // ถ้าเป็น URL อยู่แล้ว (เช่น ลิงก์เดิม) ไม่ต้องอัพโหลดซ้ำ
@@ -2293,7 +2338,7 @@ function uploadManualFileToDrive(base64Data, fileName, mimeType) {
       const match = parts[0].match(/data:(.*?);base64/);
       if (match && match[1]) type = match[1];
     }
-    const base64 = parts[1] || base64Data;
+    const base64 = (parts[1] || base64Data).replace(/\s/g, '');
     const decoded = Utilities.base64Decode(base64);
     
     // ตั้งนามสกุลไฟล์ตามประเภท
@@ -2302,12 +2347,19 @@ function uploadManualFileToDrive(base64Data, fileName, mimeType) {
     else if (type.indexOf('image/jpeg') !== -1 || type.indexOf('image/jpg') !== -1) ext = ".jpg";
     else if (type.indexOf('image/webp') !== -1) ext = ".webp";
     
-    const finalFileName = (fileName || ("manual_" + Date.now())) + ext;
+    const cleanBaseName = sanitizeDriveName(fileName, "manual_" + Date.now());
+    const finalFileName = cleanBaseName.toLowerCase().endsWith(ext) ? cleanBaseName : (cleanBaseName + ext);
     const blob = Utilities.newBlob(decoded, type, finalFileName);
     
-    const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    // สร้างโฟลเดอร์ย่อย Manuals/<ชื่อเครื่องจักรหรือกลุ่มคู่มือ> ให้อัตโนมัติเพื่อความเป็นระเบียบ
+    const groupFolder = sanitizeDriveName(subFolderName, "General");
+    const folder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.MANUALS, groupFolder], DRIVE_FOLDER_ID);
     const file = folder.createFile(blob);
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (se) {
+      Logger.log("setSharing warning in uploadManualFileToDrive: " + se.toString());
+    }
     
     // ลิงก์ดาวน์โหลดตรงจาก Google Drive
     return 'https://drive.google.com/uc?export=download&id=' + file.getId();
@@ -2323,20 +2375,21 @@ function addManual(payload) {
   const sheet = ss.getSheetByName("Manuals");
   const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
   const id = payload.id || ("MAN-" + String(Date.now()).slice(-6));
+  const manualFolderGroup = payload.machine_id || payload.title || "General";
   
   let files = Array.isArray(payload.files) ? payload.files : [];
   if (files.length > 0) {
     for (let i = 0; i < files.length; i++) {
       if (files[i].file_url && files[i].file_url.indexOf("data:") === 0) {
-        const upUrl = uploadManualFileToDrive(files[i].file_url, (files[i].title || payload.title || "manual") + "_" + id + "_" + (i + 1), files[i].file_type);
+        const upUrl = uploadManualFileToDrive(files[i].file_url, (files[i].title || payload.title || "manual") + "_" + id + "_" + (i + 1), files[i].file_type, manualFolderGroup);
         if (upUrl) files[i].file_url = upUrl;
       }
     }
   }
 
-  let fileUrl = payload.file_url || (files.length > 0 ? files[0].file_url : "");
+  let fileUrl = (files.length > 0 && files[0].file_url) ? files[0].file_url : (payload.file_url || "");
   if (fileUrl && fileUrl.indexOf("data:") === 0) {
-    const uploadedUrl = uploadManualFileToDrive(fileUrl, (payload.title || "manual") + "_" + id, payload.file_type);
+    const uploadedUrl = uploadManualFileToDrive(fileUrl, (payload.title || "manual") + "_" + id, payload.file_type, manualFolderGroup);
     if (uploadedUrl) fileUrl = uploadedUrl;
   }
   
@@ -2351,9 +2404,10 @@ function addManual(payload) {
     ]);
   }
 
-  // Sync Firebase
+  // Sync Firebase (Deduplicate by id)
   try {
-    const fbManuals = getFirebaseData("appData/manuals") || [];
+    const rawFb = getFirebaseData("appData/manuals") || [];
+    const fbManuals = Array.isArray(rawFb) ? rawFb.filter(function(m) { return m && String(m.id || "").trim() !== String(id).trim(); }) : [];
     const newEntry = {
       id: id,
       title: payload.title || "",
@@ -2381,20 +2435,21 @@ function editManual(payload) {
   const sheet = ss.getSheetByName("Manuals");
   const targetId = String(payload.id).trim();
   const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+  const manualFolderGroup = payload.machine_id || payload.title || "General";
   
   let files = Array.isArray(payload.files) ? payload.files : [];
   if (files.length > 0) {
     for (let i = 0; i < files.length; i++) {
       if (files[i].file_url && files[i].file_url.indexOf("data:") === 0) {
-        const upUrl = uploadManualFileToDrive(files[i].file_url, (files[i].title || payload.title || "manual") + "_" + targetId + "_" + (i + 1), files[i].file_type);
+        const upUrl = uploadManualFileToDrive(files[i].file_url, (files[i].title || payload.title || "manual") + "_" + targetId + "_" + (i + 1), files[i].file_type, manualFolderGroup);
         if (upUrl) files[i].file_url = upUrl;
       }
     }
   }
 
-  let fileUrl = payload.file_url || (files.length > 0 ? files[0].file_url : "");
+  let fileUrl = (files.length > 0 && files[0].file_url) ? files[0].file_url : (payload.file_url || "");
   if (fileUrl && fileUrl.indexOf("data:") === 0) {
-    const uploadedUrl = uploadManualFileToDrive(fileUrl, (payload.title || "manual") + "_" + targetId, payload.file_type);
+    const uploadedUrl = uploadManualFileToDrive(fileUrl, (payload.title || "manual") + "_" + targetId, payload.file_type, manualFolderGroup);
     if (uploadedUrl) fileUrl = uploadedUrl;
   }
   
@@ -2411,11 +2466,12 @@ function editManual(payload) {
     }
   }
 
-  // Sync Firebase
+  // Sync Firebase (Deduplicate by id)
   try {
-    const fbManuals = getFirebaseData("appData/manuals") || [];
-    const idx = fbManuals.findIndex(function(m) { return String(m.id).trim() === targetId; });
-    const oldEntry = idx !== -1 ? fbManuals[idx] : {};
+    const rawFb = getFirebaseData("appData/manuals") || [];
+    const list = Array.isArray(rawFb) ? rawFb : [];
+    const oldEntry = list.find(function(m) { return m && String(m.id || "").trim() === targetId; }) || {};
+    const fbManuals = list.filter(function(m) { return m && String(m.id || "").trim() !== targetId; });
     const updatedEntry = {
       id: targetId,
       title: payload.title !== undefined ? payload.title : (oldEntry.title || ""),
@@ -2428,17 +2484,13 @@ function editManual(payload) {
       uploaded_at: oldEntry.uploaded_at || nowStr,
       updated_at: nowStr
     };
-    if (idx !== -1) {
-      fbManuals[idx] = updatedEntry;
-    } else {
-      fbManuals.push(updatedEntry);
-    }
+    fbManuals.push(updatedEntry);
     setFirebaseData("appData/manuals", fbManuals);
   } catch (err) {
     Logger.log("Firebase sync editManual error: " + err.toString());
   }
 
-  return { status: "success", file_url: fileUrl, files: files };
+  return { status: "success", id: targetId, file_url: fileUrl, files: files };
 }
 
 function deleteManual(id) {
@@ -2491,12 +2543,106 @@ function onOpen() {
     .addItem('🔄 7. ซิงค์ข้อมูลกับชีตตั้งค่า MIS', 'syncProductsWithMIS')
     .addSeparator()
     .addItem('🖼️ 8. แปลงรูป Base64 เป็นลิงก์ Google Drive (lh3)', 'convertBase64ImagesToDrive')
+    .addItem('🗂️ 9. จัดระเบียบโฟลเดอร์ Google Drive (ย้ายไฟล์เก่าเข้าหมวดหมู่)', 'organizeExistingDriveFiles')
     .addToUi();
 
   // เปิดแผงควบคุมอัตโนมัติเมื่อเปิดชีต
   try {
     showSidebarControlPanel();
   } catch (e) {}
+}
+
+// ฟังก์ชันจัดระเบียบไฟล์เก่าที่อยู่ในโฟลเดอร์หลักให้ย้ายเข้าโฟลเดอร์ย่อย (File ID เดิมไม่เปลี่ยน ลิงก์ไม่เสีย)
+function organizeExistingDriveFiles() {
+  let ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (_) {}
+
+  try {
+    const rootFolder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const prodFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.PRODUCTS], DRIVE_FOLDER_ID);
+    const machFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.MACHINES], DRIVE_FOLDER_ID);
+    const manRootFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.MANUALS], DRIVE_FOLDER_ID);
+    const jsonFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.JSON], DRIVE_FOLDER_ID);
+
+    // ทำ map fileId -> ชื่อกลุ่ม/เครื่องจักร จากข้อมูล manuals ใน Firebase เพื่อย้ายคู่มือเก่าเข้าโฟลเดอร์เครื่องที่ถูกต้อง
+    const manualIdToGroup = {};
+    try {
+      const fbManuals = getFirebaseData("appData/manuals") || [];
+      if (Array.isArray(fbManuals)) {
+        fbManuals.forEach(function(m) {
+          if (!m) return;
+          const groupName = sanitizeDriveName(m.machine_id || m.title || "General", "General");
+          const extractId = function(url) {
+            if (!url) return "";
+            const match = String(url).match(/[?&]id=([a-zA-Z0-9_-]+)/);
+            return match ? match[1] : "";
+          };
+          const mainId = extractId(m.file_url);
+          if (mainId) manualIdToGroup[mainId] = groupName;
+          if (Array.isArray(m.files)) {
+            m.files.forEach(function(f) {
+              const fid = extractId(f && f.file_url);
+              if (fid) manualIdToGroup[fid] = groupName;
+            });
+          }
+        });
+      }
+    } catch (fbErr) {
+      Logger.log("Read manuals for organize warning: " + fbErr.toString());
+    }
+
+    const stats = { products: 0, machines: 0, manuals: 0, json: 0, skipped: 0 };
+    const filesIter = rootFolder.getFiles();
+    const toProcess = [];
+    while (filesIter.hasNext()) {
+      toProcess.push(filesIter.next());
+    }
+
+    for (let i = 0; i < toProcess.length; i++) {
+      const file = toProcess[i];
+      const name = String(file.getName() || "");
+      const lower = name.toLowerCase();
+      const upper = name.toUpperCase();
+      const fid = file.getId();
+
+      if (lower.endsWith(".json")) {
+        file.moveTo(jsonFolder);
+        stats.json++;
+      } else if (manualIdToGroup[fid]) {
+        const targetManFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.MANUALS, manualIdToGroup[fid]], DRIVE_FOLDER_ID);
+        file.moveTo(targetManFolder);
+        stats.manuals++;
+      } else if (lower.endsWith(".pdf") || lower.indexOf("manual") !== -1 || upper.indexOf("MAN-") !== -1) {
+        const generalManFolder = getOrCreateDriveSubFolder([DRIVE_SUBFOLDERS.MANUALS, "General"], DRIVE_FOLDER_ID);
+        file.moveTo(generalManFolder);
+        stats.manuals++;
+      } else if (upper.indexOf("MC_") === 0 || upper.indexOf("IMG_MACH_") === 0) {
+        file.moveTo(machFolder);
+        stats.machines++;
+      } else if (upper.indexOf("IMG_") === 0 || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
+        file.moveTo(prodFolder);
+        stats.products++;
+      } else {
+        stats.skipped++;
+      }
+    }
+
+    const msg = "จัดระเบียบโฟลเดอร์ Google Drive สำเร็จ!\n\n" +
+      "• รูปอะไหล่ (" + DRIVE_SUBFOLDERS.PRODUCTS + "): ย้าย " + stats.products + " ไฟล์\n" +
+      "• รูปเครื่องจักร (" + DRIVE_SUBFOLDERS.MACHINES + "): ย้าย " + stats.machines + " ไฟล์\n" +
+      "• คู่มือ (" + DRIVE_SUBFOLDERS.MANUALS + "): ย้าย " + stats.manuals + " ไฟล์\n" +
+      "• ไฟล์ JSON (" + DRIVE_SUBFOLDERS.JSON + "): ย้าย " + stats.json + " ไฟล์\n" +
+      (stats.skipped > 0 ? "• ไม่ได้ย้าย: " + stats.skipped + " ไฟล์\n" : "") +
+      "\n(ลิงก์รูปภาพและ PDF เดิมทั้งหมดยังคงใช้งานได้ตามปกติ)";
+
+    Logger.log(msg);
+    if (ui) ui.alert("🗂️ จัดระเบียบ Google Drive เสร็จสิ้น", msg, ui.ButtonSet.OK);
+    return stats;
+  } catch (err) {
+    Logger.log("organizeExistingDriveFiles error: " + err.toString());
+    if (ui) ui.alert("❌ ผิดพลาด", err.toString(), ui.ButtonSet.OK);
+    throw err;
+  }
 }
 
 // ฟังก์ชันแปลงรูปภาพ Base64 ในชีต Products และ Firebase ให้กลายเป็นลิงก์ https://lh3.googleusercontent.com/d/...
@@ -3116,13 +3262,12 @@ function runUploadJsonToFirebase(targets) {
   
   try {
     initDatabase();
-    const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
     const firebaseRequests = [];
     
     // 1. อัปโหลด app_data.json
-    const appDataFiles = folder.getFilesByName("app_data.json");
-    if (appDataFiles.hasNext()) {
-      const appData = JSON.parse(appDataFiles.next().getBlob().getDataAsString());
+    const appDataFile = findJsonFileInDrive("app_data.json");
+    if (appDataFile) {
+      const appData = JSON.parse(appDataFile.getBlob().getDataAsString());
       if (appData) {
         if (isSelected('products')) firebaseRequests.push(getFirebaseWriteRequest("appData/products", appData.products || []));
         if (isSelected('machines')) firebaseRequests.push(getFirebaseWriteRequest("appData/machines", appData.machines || []));
@@ -3135,18 +3280,18 @@ function runUploadJsonToFirebase(targets) {
     
     // 2. อัปโหลด transactions.json
     if (isSelected('transactions')) {
-      const txFiles = folder.getFilesByName("transactions.json");
-      if (txFiles.hasNext()) {
-        const transactions = JSON.parse(txFiles.next().getBlob().getDataAsString());
+      const txFile = findJsonFileInDrive("transactions.json");
+      if (txFile) {
+        const transactions = JSON.parse(txFile.getBlob().getDataAsString());
         if (transactions) firebaseRequests.push(getFirebaseWriteRequest("transactions", transactions));
       }
     }
     
     // 3. อัปโหลด users.json
     if (isSelected('users')) {
-      const userFiles = folder.getFilesByName("users.json");
-      if (userFiles.hasNext()) {
-        const users = JSON.parse(userFiles.next().getBlob().getDataAsString());
+      const userFile = findJsonFileInDrive("users.json");
+      if (userFile) {
+        const users = JSON.parse(userFile.getBlob().getDataAsString());
         if (users) firebaseRequests.push(getFirebaseWriteRequest("users", users));
       }
     }
@@ -3180,7 +3325,7 @@ function runBackupFirebaseToDrive(targets) {
   const ui = SpreadsheetApp.getUi();
   try {
     backupFirebaseToDrive({ targets: targets });
-    ui.alert('✅ สำเร็จ', 'สำรองไฟล์ JSON ลง Google Drive เรียบร้อยแล้ว', ui.ButtonSet.OK);
+    ui.alert('✅ สำเร็จ', 'สำรองไฟล์ JSON ลง Google Drive (โฟลเดอร์ ' + DRIVE_SUBFOLDERS.JSON + ') เรียบร้อยแล้ว', ui.ButtonSet.OK);
   } catch (e) {
     ui.alert('❌ ผิดพลาด', 'เกิดข้อผิดพลาดในการสำรองข้อมูล: ' + e.toString(), ui.ButtonSet.OK);
   }
@@ -3189,15 +3334,12 @@ function runBackupFirebaseToDrive(targets) {
 function backupFirebaseToDrive(payload) {
   const targets = (payload && payload.targets) ? payload.targets : ['products', 'machines', 'mappings', 'settings', 'manuals', 'lots', 'transactions', 'users'];
   const isSelected = (name) => targets.indexOf(name) !== -1;
-  const folder = DriveApp.getFolderById(JSON_FOLDER_ID);
   
   let existingAppData = {};
-  const appDataFiles = folder.getFilesByName("app_data.json");
-  let appDataFile = null;
-  if (appDataFiles.hasNext()) {
-    appDataFile = appDataFiles.next();
+  const existingAppDataFile = findJsonFileInDrive("app_data.json");
+  if (existingAppDataFile) {
     try {
-      existingAppData = JSON.parse(appDataFile.getBlob().getDataAsString()) || {};
+      existingAppData = JSON.parse(existingAppDataFile.getBlob().getDataAsString()) || {};
     } catch(e) {
       existingAppData = {};
     }
@@ -3234,57 +3376,27 @@ function backupFirebaseToDrive(payload) {
         }
       }
     });
-    
-    const appDataContent = JSON.stringify(existingAppData);
-    if (appDataFile) {
-      appDataFile.setContent(appDataContent);
-    } else {
-      folder.createFile("app_data.json", appDataContent, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("app_data.json", JSON.stringify(existingAppData), false);
   }
   
   if (isSelected('lots')) {
     const lots = getFirebaseData("lots") || [];
-    const lotsFiles = folder.getFilesByName("lots.json");
-    const lotsContent = JSON.stringify(lots);
-    if (lotsFiles.hasNext()) {
-      lotsFiles.next().setContent(lotsContent);
-    } else {
-      folder.createFile("lots.json", lotsContent, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("lots.json", JSON.stringify(lots), false);
   }
   
   if (isSelected('mappings')) {
     const mappings = getFirebaseData("mappings") || [];
-    const mapFiles = folder.getFilesByName("mappings.json");
-    const mapContent = JSON.stringify(mappings);
-    if (mapFiles.hasNext()) {
-      mapFiles.next().setContent(mapContent);
-    } else {
-      folder.createFile("mappings.json", mapContent, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("mappings.json", JSON.stringify(mappings), false);
   }
 
   if (isSelected('transactions')) {
     const transactions = getFirebaseData("transactions") || [];
-    const txFiles = folder.getFilesByName("transactions.json");
-    const txContent = JSON.stringify(transactions);
-    if (txFiles.hasNext()) {
-      txFiles.next().setContent(txContent);
-    } else {
-      folder.createFile("transactions.json", txContent, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("transactions.json", JSON.stringify(transactions), false);
   }
   
   if (isSelected('users')) {
     const users = getFirebaseData("users") || [];
-    const userFiles = folder.getFilesByName("users.json");
-    const userContent = JSON.stringify(users);
-    if (userFiles.hasNext()) {
-      userFiles.next().setContent(userContent);
-    } else {
-      folder.createFile("users.json", userContent, MimeType.PLAIN_TEXT);
-    }
+    saveJsonFileToDrive("users.json", JSON.stringify(users), true);
   }
 }
 

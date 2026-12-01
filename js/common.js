@@ -2311,16 +2311,157 @@ function syncToAppsScriptInBackground(action, payload) {
     }
 }
 
+function withPromiseTimeout(promise, ms, timeoutMessage = 'หมดเวลาการเชื่อมต่อกับเซิร์ฟเวอร์ กรุณาลองใหม่อีกครั้ง') {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(timeoutMessage)), ms);
+        Promise.resolve(promise).then(
+            val => { clearTimeout(timer); resolve(val); },
+            err => { clearTimeout(timer); reject(err); }
+        );
+    });
+}
+
+function deduplicateManualsList(list) {
+    const arr = ensureArray(list).filter(m => m && m.id);
+    const map = new Map();
+    for (const m of arr) {
+        const key = String(m.id).trim();
+        const prev = map.get(key);
+        if (!prev) {
+            map.set(key, m);
+        } else {
+            // ถ้ามีข้อมูลซ้ำ ให้เลือกรายการที่เป็นลิงก์ Google Drive (ไม่ใช่ Base64 ขนาดใหญ่)
+            const prevIsBase64 = String(prev.file_url || '').startsWith('data:') ||
+                (Array.isArray(prev.files) && prev.files.some(f => f && String(f.file_url || '').startsWith('data:')));
+            const currIsBase64 = String(m.file_url || '').startsWith('data:') ||
+                (Array.isArray(m.files) && m.files.some(f => f && String(f.file_url || '').startsWith('data:')));
+            if (prevIsBase64 && !currIsBase64) {
+                map.set(key, m);
+            } else if (!prevIsBase64 && currIsBase64) {
+                // keep prev (the clean Drive link)
+            } else {
+                map.set(key, m);
+            }
+        }
+    }
+    return Array.from(map.values());
+}
+
+async function uploadManualViaAppsScript(action, payload) {
+    const fetchFn = (typeof originalFetch === 'function') ? originalFetch : window.fetch;
+    if (typeof showLoading === 'function') {
+        showLoading('กำลังอัพโหลดไฟล์ไปยัง Google Drive...');
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000); // 120 วินาที
+    let resData;
+    try {
+        const res = await fetchFn(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: action, payload: payload }),
+            signal: controller.signal
+        });
+        const text = await res.text();
+        try {
+            resData = JSON.parse(text);
+        } catch (parseErr) {
+            throw new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+        }
+    } catch (err) {
+        if (err && err.name === 'AbortError') {
+            throw new Error('หมดเวลาในการอัพโหลดไฟล์ (เกิน 2 นาที) กรุณาตรวจสอบขนาดไฟล์หรืออินเทอร์เน็ตแล้วลองใหม่');
+        }
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
+
+    if (!resData || resData.status !== 'success') {
+        throw new Error((resData && resData.message) || 'อัพโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
+    }
+
+    const returned = resData.data || {};
+    const uploadedFiles = Array.isArray(returned.files) && returned.files.length > 0
+        ? returned.files
+        : (Array.isArray(payload.files) ? payload.files : []);
+    const uploadedUrl = returned.file_url || (uploadedFiles.length > 0 ? uploadedFiles[0].file_url : '') || '';
+
+    // ตรวจสอบว่าไม่หลงเหลือ Base64 ขนาดใหญ่ก่อนเขียนลง Firebase Realtime Database
+    const stillHasBase64 = String(uploadedUrl).startsWith('data:') ||
+        uploadedFiles.some(f => f && typeof f.file_url === 'string' && f.file_url.startsWith('data:'));
+    if (stillHasBase64) {
+        throw new Error('ไม่สามารถอัพโหลดไฟล์ขึ้น Google Drive ได้ (ไฟล์ไม่ได้ถูกแปลงเป็นลิงก์ Drive) กรุณาตรวจสอบสิทธิ์ Google Drive ใน Apps Script');
+    }
+
+    const targetId = String(returned.id || payload.id || ('MAN-' + String(Date.now()).slice(-6))).trim();
+    const nowStr = new Date().toISOString().split('T')[0];
+
+    const snapshot = await withPromiseTimeout(
+        firebase.database().ref('appData/manuals').get(),
+        20000,
+        'หมดเวลาเชื่อมต่อฐานข้อมูล Firebase'
+    );
+    let manuals = deduplicateManualsList(snapshot.val());
+    const idx = manuals.findIndex(m => String(m.id).trim() === targetId);
+    const oldEntry = idx !== -1 ? manuals[idx] : {};
+
+    const cleanEntry = {
+        id: targetId,
+        title: payload.title !== undefined ? payload.title : (oldEntry.title || ''),
+        description: payload.description !== undefined ? payload.description : (oldEntry.description || ''),
+        machine_id: payload.machine_id !== undefined ? payload.machine_id : (oldEntry.machine_id || ''),
+        video_url: payload.video_url !== undefined ? payload.video_url : (oldEntry.video_url || ''),
+        files: uploadedFiles,
+        file_url: uploadedUrl,
+        file_type: payload.file_type || (uploadedFiles.length > 0 ? uploadedFiles[0].file_type : (oldEntry.file_type || 'application/pdf')),
+        uploaded_at: oldEntry.uploaded_at || nowStr,
+        updated_at: nowStr
+    };
+
+    if (idx !== -1) {
+        manuals[idx] = cleanEntry;
+    } else {
+        manuals.push(cleanEntry);
+    }
+
+    await withPromiseTimeout(
+        firebase.database().ref('appData/manuals').set(manuals),
+        20000,
+        'หมดเวลาบันทึกข้อมูลคู่มือลง Firebase'
+    );
+    const newTs = Date.now();
+    currentLastUpdated = newTs;
+    await withPromiseTimeout(firebase.database().ref('appData/lastUpdated').set(newTs), 10000).catch(() => {});
+
+    db.manuals = manuals;
+    invalidateLocalCache();
+    return { status: 'success', data: cleanEntry, message: resData.message || 'บันทึกคู่มือสำเร็จ' };
+}
+
 async function callAppsScript(action, payload) {
+    // สำหรับ addManual / editManual ที่มีไฟล์ Base64 ใหม่: อัพโหลดขึ้น Google Drive ผ่าน Apps Script ก่อนเสมอ (ห้ามเก็บ Base64 ลง Firebase RTDB)
+    if ((action === 'addManual' || action === 'editManual') && payload) {
+        const hasNewBase64 = (typeof payload.file_url === 'string' && payload.file_url.startsWith('data:')) ||
+            (Array.isArray(payload.files) && payload.files.some(f => f && typeof f.file_url === 'string' && f.file_url.startsWith('data:')));
+        if (hasNewBase64) {
+            return await uploadManualViaAppsScript(action, payload);
+        }
+    }
+
     if (BYPASS_ACTIONS.includes(action)) {
         const result = await handleActionDirectlyOnFirebase(action, payload);
+        if (result && result.status === 'error') {
+            throw new Error(result.message || 'ดำเนินการไม่สำเร็จ');
+        }
         syncToAppsScriptInBackground(action, payload);
         return result;
     }
     const fetchFn = (typeof originalFetch === 'function') ? originalFetch : window.fetch;
     const res = await fetchFn(API_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ action: action, payload: payload })
     });
     return await res.json();
@@ -2726,8 +2867,7 @@ async function executeDirectEditMachine(payload) {
 }
 
 async function executeDirectAddManual(payload) {
-    let manuals = (db && Array.isArray(db.manuals)) ? db.manuals : [];
-    const id = payload.id || ('MAN-' + String(Date.now()).slice(-6));
+    const id = String(payload.id || ('MAN-' + String(Date.now()).slice(-6))).trim();
     const nowStr = new Date().toISOString().split('T')[0];
     
     // Normalize files array
@@ -2756,10 +2896,18 @@ async function executeDirectAddManual(payload) {
         updated_at: nowStr
     };
 
-    const snapshot = await firebase.database().ref('appData/manuals').get();
-    manuals = ensureArray(snapshot.val());
-    manuals.push(newManual);
-    await firebase.database().ref('appData/manuals').set(manuals);
+    const snapshot = await withPromiseTimeout(firebase.database().ref('appData/manuals').get(), 20000);
+    let manuals = deduplicateManualsList(snapshot.val());
+    const existingIdx = manuals.findIndex(m => String(m.id).trim() === id);
+    if (existingIdx !== -1) {
+        manuals[existingIdx] = newManual;
+    } else {
+        manuals.push(newManual);
+    }
+    await withPromiseTimeout(firebase.database().ref('appData/manuals').set(manuals), 20000);
+    const newTs = Date.now();
+    currentLastUpdated = newTs;
+    await withPromiseTimeout(firebase.database().ref('appData/lastUpdated').set(newTs), 10000).catch(() => {});
     db.manuals = manuals;
     invalidateLocalCache();
     return newManual;
@@ -2767,13 +2915,9 @@ async function executeDirectAddManual(payload) {
 
 async function executeDirectEditManual(payload) {
     const manId = String(payload.id).trim();
-    let manuals = (db && Array.isArray(db.manuals)) ? db.manuals : [];
+    const snapshot = await withPromiseTimeout(firebase.database().ref('appData/manuals').get(), 20000);
+    let manuals = deduplicateManualsList(snapshot.val());
     let index = manuals.findIndex(m => String(m.id).trim() === manId);
-    if (index === -1) {
-        const snapshot = await firebase.database().ref('appData/manuals').get();
-        manuals = ensureArray(snapshot.val());
-        index = manuals.findIndex(m => String(m.id).trim() === manId);
-    }
     if (index === -1) throw new Error("ไม่พบคู่มือที่ต้องการแก้ไข");
     const oldManual = manuals[index] || {};
 
@@ -2799,7 +2943,7 @@ async function executeDirectEditManual(payload) {
     }
 
     const updated = {
-        id: payload.id,
+        id: manId,
         title: payload.title !== undefined ? payload.title : (oldManual.title || ""),
         description: payload.description !== undefined ? payload.description : (oldManual.description || ""),
         machine_id: payload.machine_id !== undefined ? payload.machine_id : (oldManual.machine_id || ""),
@@ -2811,9 +2955,11 @@ async function executeDirectEditManual(payload) {
         updated_at: new Date().toISOString().split('T')[0]
     };
     
-    // อัปเดตเฉพาะรายการนี้ใน Firebase
-    await firebase.database().ref('appData/manuals/' + index).set(updated);
     manuals[index] = updated;
+    await withPromiseTimeout(firebase.database().ref('appData/manuals').set(manuals), 20000);
+    const newTs = Date.now();
+    currentLastUpdated = newTs;
+    await withPromiseTimeout(firebase.database().ref('appData/lastUpdated').set(newTs), 10000).catch(() => {});
     db.manuals = manuals;
     invalidateLocalCache();
     return updated;
@@ -2821,11 +2967,13 @@ async function executeDirectEditManual(payload) {
 
 async function executeDirectDeleteManual(payload) {
     const manId = String(payload.id).trim();
-    let manuals = (db && Array.isArray(db.manuals)) ? db.manuals : [];
-    const snapshot = await firebase.database().ref('appData/manuals').get();
-    manuals = ensureArray(snapshot.val());
+    const snapshot = await withPromiseTimeout(firebase.database().ref('appData/manuals').get(), 20000);
+    let manuals = deduplicateManualsList(snapshot.val());
     manuals = manuals.filter(m => String(m.id).trim() !== manId);
-    await firebase.database().ref('appData/manuals').set(manuals);
+    await withPromiseTimeout(firebase.database().ref('appData/manuals').set(manuals), 20000);
+    const newTs = Date.now();
+    currentLastUpdated = newTs;
+    await withPromiseTimeout(firebase.database().ref('appData/lastUpdated').set(newTs), 10000).catch(() => {});
     db.manuals = manuals;
     invalidateLocalCache();
     return { status: 'success' };
@@ -3792,6 +3940,17 @@ window.fetch = async function (url, options) {
             const payload = body.payload;
             
             if (BYPASS_ACTIONS.includes(action)) {
+                if ((action === 'addManual' || action === 'editManual') && payload) {
+                    const hasNewBase64 = (typeof payload.file_url === 'string' && payload.file_url.startsWith('data:')) ||
+                        (Array.isArray(payload.files) && payload.files.some(f => f && typeof f.file_url === 'string' && f.file_url.startsWith('data:')));
+                    if (hasNewBase64) {
+                        const upResult = await uploadManualViaAppsScript(action, payload);
+                        return new Response(JSON.stringify(upResult), {
+                            status: 200,
+                            headers: { 'Content-Type': 'application/json' }
+                        });
+                    }
+                }
                 console.log("[Firebase Bypass] Intercepting action: " + action);
                 const result = await handleActionDirectlyOnFirebase(action, payload);
                 syncToAppsScriptInBackground(action, payload);
