@@ -2173,14 +2173,16 @@ function syncErpStock(payload) {
     let nextTxId = "TX-" + String((maxCounter > 0 ? maxCounter : lastTxId) + 1).padStart(6, '0');
 
     let prodSheet = null;
-    let prodRowMap = {};
+    let prodValues = null;
+    let prodRowIdxMap = {}; // pId -> 0-based index in prodValues
+    let sheetModified = false;
     try {
       const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SPREADSHEET_ID);
       prodSheet = ss.getSheetByName("Products");
       if (prodSheet) {
-        const prodValues = prodSheet.getDataRange().getValues();
+        prodValues = prodSheet.getDataRange().getValues();
         for (let r = 1; r < prodValues.length; r++) {
-          prodRowMap[String(prodValues[r][0]).trim()] = r + 1;
+          prodRowIdxMap[String(prodValues[r][0]).trim()] = r;
         }
       }
     } catch(sheetErr) {
@@ -2191,21 +2193,71 @@ function syncErpStock(payload) {
     let updatedCount = 0;
     let stockChangedCount = 0;
     let costUpdatedCount = 0;
+    let priceUpdatedCount = 0;
+    const erpTimestamp = payload.erpTimestamp || nowStr;
+
+    const prodLookup = {};
+    for (let i = 0; i < products.length; i++) {
+      if (products[i] && products[i].id !== undefined && products[i].id !== null) {
+        prodLookup[String(products[i].id).trim()] = products[i];
+      }
+    }
 
     items.forEach(function(it, idx) {
       const pId = String(it.id).trim();
-      const prod = products.find(function(p) { return String(p.id).trim() === pId; });
+      const prod = prodLookup[pId];
       if (!prod) return;
 
       let itemModified = false;
+      const sheetRowIdx = prodRowIdxMap[pId];
 
-      // 1. ตรวจสอบและอัปเดตราคาต้นทุน (Cost) และคำนวณราคาขาย A, B, C อัตโนมัติ
+      // 1A. อัปเดตราคาขาย 3 ระดับตรงจากไฟล์ ERP (ราคากลาง / ตัวแทน / ในเครือ) โดยช่องที่ว่าง (null) จะคงราคาเดิมไว้
       let costChanged = false;
-      if (it.hasCost && it.newCost !== undefined && it.newCost !== null && it.newCost !== "") {
+      let directPriceChanged = false;
+      if (it.hasDirectPrices) {
+        if (it.newPriceA !== undefined && it.newPriceA !== null && it.newPriceA !== "") {
+          const pA = parseFloat(it.newPriceA);
+          if (!isNaN(pA) && pA > 0) {
+            if (Math.abs(pA - (parseFloat(prod.price_a) || 0)) > 0.005) directPriceChanged = true;
+            prod.price_a = pA;
+            if (prodValues && sheetRowIdx !== undefined && prodValues[sheetRowIdx].length >= 5) {
+              prodValues[sheetRowIdx][4] = pA; // Col 5 = Price_A
+              sheetModified = true;
+            }
+            itemModified = true;
+          }
+        }
+        if (it.newPriceB !== undefined && it.newPriceB !== null && it.newPriceB !== "") {
+          const pB = parseFloat(it.newPriceB);
+          if (!isNaN(pB) && pB > 0) {
+            if (Math.abs(pB - (parseFloat(prod.price_b) || 0)) > 0.005) directPriceChanged = true;
+            prod.price_b = pB;
+            if (prodValues && sheetRowIdx !== undefined && prodValues[sheetRowIdx].length >= 6) {
+              prodValues[sheetRowIdx][5] = pB; // Col 6 = Price_B
+              sheetModified = true;
+            }
+            itemModified = true;
+          }
+        }
+        if (it.newPriceC !== undefined && it.newPriceC !== null && it.newPriceC !== "") {
+          const pC = parseFloat(it.newPriceC);
+          if (!isNaN(pC) && pC > 0) {
+            if (Math.abs(pC - (parseFloat(prod.price_c) || 0)) > 0.005) directPriceChanged = true;
+            prod.price_c = pC;
+            if (prodValues && sheetRowIdx !== undefined && prodValues[sheetRowIdx].length >= 7) {
+              prodValues[sheetRowIdx][6] = pC; // Col 7 = Price_C
+              sheetModified = true;
+            }
+            itemModified = true;
+          }
+        }
+        if (directPriceChanged) priceUpdatedCount++;
+      } else if (it.hasCost && it.newCost !== undefined && it.newCost !== null && it.newCost !== "") {
+        // 1B. โหมดเดิม: อัปเดตราคาต้นทุน (Cost) และคำนวณราคาขาย A, B, C อัตโนมัติ
         const newCost = parseFloat(it.newCost);
         if (!isNaN(newCost) && newCost >= 0) {
-          const oldCost = parseFloat(prod.cost) || 0;
-          if (Math.abs(newCost - oldCost) > 0.001) {
+          const oldCost = (it.currentCost !== undefined && it.currentCost !== null) ? parseFloat(it.currentCost) : (parseFloat(prod.cost) || 0);
+          if (Math.abs(newCost - oldCost) > 0.005) {
             costChanged = true;
             costUpdatedCount++;
           }
@@ -2215,38 +2267,48 @@ function syncErpStock(payload) {
           prod.price_b = autoPrices.price_b;
           prod.price_c = autoPrices.price_c;
 
-          if (prodSheet && prodRowMap[pId]) {
-            try {
-              // Col 4 = Cost, Col 5 = Price_A, Col 6 = Price_B, Col 7 = Price_C
-              prodSheet.getRange(prodRowMap[pId], 4, 1, 4).setValues([[newCost, autoPrices.price_a, autoPrices.price_b, autoPrices.price_c]]);
-            } catch(e) {}
+          if (prodValues && sheetRowIdx !== undefined && prodValues[sheetRowIdx].length >= 7) {
+            // Col 4 = Cost, Col 5 = Price_A, Col 6 = Price_B, Col 7 = Price_C
+            prodValues[sheetRowIdx][3] = newCost;
+            prodValues[sheetRowIdx][4] = autoPrices.price_a;
+            prodValues[sheetRowIdx][5] = autoPrices.price_b;
+            prodValues[sheetRowIdx][6] = autoPrices.price_c;
+            sheetModified = true;
           }
           itemModified = true;
         }
       }
 
-      // 2. ตรวจสอบและอัปเดตยอดสต็อกคงเหลือ (Stock Qty)
+      // 2. ตรวจสอบและอัปเดตยอดสต็อกคงเหลือ (Stock Qty) และยอดแยกสาขา (Branch Stocks)
       let diff = 0;
-      const oldQty = parseFloat(prod.stock_qty) || 0;
+      const oldQty = (it.currentStock !== undefined && it.currentStock !== null) ? (parseFloat(it.currentStock) || 0) : (parseFloat(prod.stock_qty) || 0);
       if (it.hasOnHand && it.newQty !== undefined && it.newQty !== null && it.newQty !== "") {
         const newQty = parseFloat(it.newQty);
         if (!isNaN(newQty)) {
-          diff = newQty - oldQty;
+          diff = (it.diff !== undefined && it.diff !== null) ? parseFloat(it.diff) : (newQty - oldQty);
           prod.stock_qty = newQty;
 
-          if (prodSheet && prodRowMap[pId]) {
-            try {
-              // Col 11 = Stock_Qty
-              prodSheet.getRange(prodRowMap[pId], 11).setValue(newQty);
-            } catch(e) {}
+          if (Array.isArray(it.branchStocks) && it.branchStocks.length > 0) {
+            prod.branch_stocks = it.branchStocks;
           }
 
-          if (diff !== 0) {
+          if (prodValues && sheetRowIdx !== undefined && prodValues[sheetRowIdx].length >= 11) {
+            // Col 11 = Stock_Qty
+            prodValues[sheetRowIdx][10] = newQty;
+            sheetModified = true;
+          }
+
+          if (Math.abs(diff) > 0.0001) {
             stockChangedCount++;
             const effectiveCost = parseFloat(prod.cost) || 0;
             const effectivePriceA = parseFloat(prod.price_a) || 0;
             const effectivePriceB = parseFloat(prod.price_b) || 0;
             const effectivePriceC = parseFloat(prod.price_c) || 0;
+
+            let branchNote = "";
+            if (Array.isArray(it.branchStocks) && it.branchStocks.length > 0) {
+              branchNote = " [" + it.branchStocks.map(function(b) { return (b.shortName || b.name) + ": " + b.onHand; }).join(" / ") + "]";
+            }
 
             const lotId = "LOT-ERP-" + pId + "-" + Date.now() + "-" + idx;
             lots.push({
@@ -2259,7 +2321,7 @@ function syncErpStock(payload) {
               initial_qty: diff,
               remaining_qty: diff,
               created_at: nowStr,
-              note: "อัปเดตสต็อก ERP (" + oldQty + " -> " + newQty + ")" + (costChanged ? (" [ปรับต้นทุน: " + effectiveCost + "]") : "")
+              note: "อัปเดตสต็อก ERP (" + oldQty + " -> " + newQty + ")" + branchNote + (costChanged ? (" [ปรับต้นทุน: " + effectiveCost + "]") : "")
             });
             
             txItems.push({
@@ -2275,9 +2337,19 @@ function syncErpStock(payload) {
       }
 
       if (itemModified) {
+        prod.erp_updated_at = erpTimestamp;
         updatedCount++;
       }
     });
+
+    // อัปเดตลง Google Sheet แบบ Batch ครั้งเดียว (เร็วมาก ไม่ติด Timeout)
+    if (prodSheet && prodValues && sheetModified && prodValues.length > 1) {
+      try {
+        prodSheet.getRange(2, 1, prodValues.length - 1, prodValues[0].length).setValues(prodValues.slice(1));
+      } catch(batchErr) {
+        Logger.log("Batch Sheet update warning in syncErpStock: " + batchErr.toString());
+      }
+    }
 
     if (txItems.length > 0) {
       transactions.push({
@@ -2314,6 +2386,7 @@ function syncErpStock(payload) {
       updatedCount: updatedCount,
       stockChangedCount: stockChangedCount,
       costUpdatedCount: costUpdatedCount,
+      priceUpdatedCount: priceUpdatedCount,
       changedCount: txItems.length,
       transaction_id: txItems.length > 0 ? nextTxId : null
     };

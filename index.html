@@ -76,6 +76,17 @@
                     </div>
                 </div>
 
+                <!-- สต็อกแยกตามสาขา (ERP) -->
+                <div id="pd_branch_stocks_section" class="bg-emerald-50/50 border border-emerald-100 rounded-2xl p-5 mb-6 hidden">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <h3 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                            <i class="fa-solid fa-warehouse text-emerald-600"></i> สต็อกคงเหลือแยกตามสาขา (ERP)
+                        </h3>
+                        <span id="pd_erp_updated_at" class="text-[11px] font-medium text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-full hidden"></span>
+                    </div>
+                    <div id="pd_branch_stocks_grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+                </div>
+
                 <!-- Additional Info -->
                 <div class="border-t border-gray-100 pt-5 mb-5">
                     <h3 class="text-sm font-bold text-gray-800 mb-3 flex items-center gap-1.5">
@@ -2192,23 +2203,23 @@
                             </div>
                         </div>
 
-                        <!-- Card: อัพเดทสต็อกจาก ERP -->
+                        <!-- Card: อัพเดทสต็อกและราคาจาก ERP -->
                         <div id="card-settings-erp-sync" class="bg-white rounded-2xl border border-gray-150 p-6 hover:shadow-xl hover:border-emerald-200 transition-all duration-300 flex flex-col justify-between group hidden">
                             <div class="flex gap-4 items-start">
                                 <div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-300">
                                     <i class="fa-solid fa-file-excel text-xl"></i>
                                 </div>
                                 <div class="flex-1">
-                                    <div class="flex items-center justify-between">
-                                        <h3 class="text-lg font-bold text-slate-800 group-hover:text-emerald-600 transition-all duration-300">อัพเดทสต็อก/ต้นทุนจาก ERP</h3>
-                                        <span class="text-[10px] font-bold px-2.5 py-1 bg-emerald-100 text-emerald-700 rounded-full">ERP Sync</span>
+                                    <div class="flex items-center justify-between gap-2">
+                                        <h3 class="text-lg font-bold text-slate-800 group-hover:text-emerald-600 transition-all duration-300">อัพเดทสต็อกและราคาจาก ERP</h3>
+                                        <span class="text-[10px] font-bold px-2.5 py-1 bg-emerald-100 text-emerald-700 rounded-full whitespace-nowrap">ERP All-in-One</span>
                                     </div>
-                                    <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">อัพเดทยอดคงเหลือ (On Hand) และราคาต้นทุน (Cost) ในระบบให้ตรงกับไฟล์รายงานจากระบบ ERP</p>
+                                    <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">อัพเดทยอดคงเหลือแยกสาขา (เขาย้อย / กรุงเทพฯ) และราคาขาย 3 ระดับ (ราคากลาง / ตัวแทน / ในเครือ) จากไฟล์ ERP ไฟล์เดียว (รองรับไฟล์ต้นทุนเดิม)</p>
                                 </div>
                             </div>
                             <div class="w-full mt-4">
                                 <button onclick="triggerErpStockUpload()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition-all duration-200 shadow-sm hover:shadow-md active:scale-95 flex items-center justify-center gap-2">
-                                    <i class="fa-solid fa-cloud-arrow-up text-sm"></i> อัพโหลดไฟล์สต็อก/ต้นทุนจาก ERP
+                                    <i class="fa-solid fa-cloud-arrow-up text-sm"></i> อัพโหลดไฟล์ข้อมูลจาก ERP
                                 </button>
                                 <input type="file" id="erpStockFileInput" accept=".csv, .xlsx, .xls" class="hidden" onchange="handleErpStockFileSelected(event)">
                             </div>
@@ -3225,9 +3236,9 @@
     </script>
 
     <!-- Modular Application Scripts -->
-    <script src="js/common.js?v=20261201_2"></script>
-    <script src="js/catalog.js?v=20261201_2"></script>
-    <script src="js/requisition.js?v=20261201_2"></script>
-    <script src="js/restock.js?v=20261201_2"></script>
+    <script src="js/common.js?v=20261203_2"></script>
+    <script src="js/catalog.js?v=20261203_2"></script>
+    <script src="js/requisition.js?v=20261203_2"></script>
+    <script src="js/restock.js?v=20261203_2"></script>
 </body>
 </html>

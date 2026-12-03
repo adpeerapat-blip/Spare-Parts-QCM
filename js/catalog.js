@@ -157,6 +157,60 @@
             hideLoading();
         }
 
+        function getShortBranchLabel(name) {
+            const s = String(name || '').trim();
+            if (!s) return 'คลังหลัก';
+            if (s.includes('เขาย้อย') || s.includes('เพชรบุรี')) return 'เขาย้อย';
+            if (s.includes('กรุงเทพ') || s.includes('สำนักงานใหญ่')) return 'กรุงเทพฯ';
+            return s.replace(/^สาขา\s*/, '').trim() || s;
+        }
+
+        function renderProductBranchStockBadges(p, compact = false) {
+            if (!p || !Array.isArray(p.branch_stocks) || p.branch_stocks.length === 0) return '';
+            const unitLabel = escapeHTML(p.unit || 'ชิ้น');
+
+            if (compact) {
+                const rowsHtml = p.branch_stocks.map(b => {
+                    const label = b.shortName || getShortBranchLabel(b.name);
+                    const qty = Number(b.onHand) || 0;
+                    const reserved = Number(b.reserved) || 0;
+                    const incoming = Number(b.incoming) || 0;
+                    const avail = b.available !== undefined ? (Number(b.available) || 0) : Math.max(0, qty - reserved);
+                    const cls = qty > 0
+                        ? 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80'
+                        : 'bg-slate-50 text-slate-400 border-slate-200/80';
+                    const tooltip = `${b.name || label}: คงเหลือ ${qty} | จอง ${reserved} | สั่งซื้อ ${incoming} | พร้อมขาย ${avail}`;
+                    return `<div title="${escapeHTML(tooltip)}" class="flex items-center justify-between gap-2 px-2 py-0.5 rounded text-[10px] font-semibold border ${cls}"><span>${escapeHTML(label)}</span><b class="font-mono">${qty.toLocaleString()}</b></div>`;
+                }).join('');
+                return `<div class="flex flex-col gap-1 mt-1.5 min-w-[100px]">${rowsHtml}</div>`;
+            }
+
+            // หน้าแคตตาล็อก: แสดงยอดคงเหลือแยกแต่ละสาขาคนละบรรทัดชัดเจนในการ์ดเดียวกัน
+            const linesHtml = p.branch_stocks.map((b, idx) => {
+                const fullLabel = b.name || b.shortName || getShortBranchLabel(b.name);
+                const qty = Number(b.onHand) || 0;
+                const reserved = Number(b.reserved) || 0;
+                const incoming = Number(b.incoming) || 0;
+                const avail = b.available !== undefined ? (Number(b.available) || 0) : Math.max(0, qty - reserved);
+                const tooltip = `${fullLabel}: คงเหลือ ${qty} | จอง ${reserved} | สั่งซื้อ ${incoming} | พร้อมขาย ${avail}`;
+                const qtyColor = qty <= 0 ? 'text-slate-400' : (qty <= 5 ? 'text-amber-600' : 'text-emerald-700');
+                const dotColor = qty <= 0 ? 'text-slate-300' : (qty <= 5 ? 'text-amber-500' : 'text-emerald-500');
+                const borderTop = idx > 0 ? 'border-t border-emerald-100/80 pt-1.5' : '';
+                return `
+                    <div title="${escapeHTML(tooltip)}" class="flex items-center justify-between gap-2 text-xs ${borderTop}">
+                        <span class="text-slate-600 font-medium flex items-center gap-1.5 min-w-0 truncate">
+                            <i class="fa-solid fa-warehouse text-[10px] ${dotColor} flex-shrink-0"></i>
+                            <span class="truncate">${escapeHTML(fullLabel)}</span>
+                        </span>
+                        <span class="font-bold font-mono ${qtyColor} whitespace-nowrap flex-shrink-0">
+                            ${qty.toLocaleString()} <span class="text-[10px] font-normal text-slate-400">${unitLabel}</span>${incoming > 0 ? `<span class="text-[10px] font-semibold text-sky-600 ml-1">(+${incoming.toLocaleString()})</span>` : ''}
+                        </span>
+                    </div>`;
+            }).join('');
+
+            return `<div class="mb-3 bg-emerald-50/50 border border-emerald-100 rounded-xl px-3 py-2 space-y-1.5">${linesHtml}</div>`;
+        }
+
         function setCatalogMode(mode) {
             currentCatalogPage = 1;
             currentCatalogMode = mode;
@@ -418,6 +472,7 @@
                                         `<span class="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-100"><i class="fa-solid fa-circle-exclamation mr-1"></i>เหลือน้อย: ${p.stock_qty}</span>` : 
                                         `<span class="text-xs font-bold text-green-600 bg-green-50 px-2 py-0.5 rounded border border-green-100"><i class="fa-solid fa-circle-check mr-1"></i>คงเหลือ: ${p.stock_qty}</span>`))}
                                 </div>
+                                ${renderProductBranchStockBadges(p, false)}
                                 <div class="mb-4">
                                     ${costLineHtml}
                                     <div class="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
@@ -861,7 +916,63 @@
                 pdStockEl.innerText = "หมดสต็อก";
             } else {
                 pdStockEl.className = "bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-full shadow-sm";
-                pdStockEl.innerText = "คงเหลือในคลัง: " + p.stock_qty + " " + (p.unit || 'ชิ้น');
+                pdStockEl.innerText = "คงเหลือรวม: " + p.stock_qty + " " + (p.unit || 'ชิ้น');
+            }
+
+            // แสดงสต็อกแยกตามสาขา (ERP)
+            const branchSection = document.getElementById('pd_branch_stocks_section');
+            const branchGrid = document.getElementById('pd_branch_stocks_grid');
+            const erpUpdatedEl = document.getElementById('pd_erp_updated_at');
+            if (branchSection && branchGrid) {
+                if (Array.isArray(p.branch_stocks) && p.branch_stocks.length > 0) {
+                    branchSection.classList.remove('hidden');
+                    if (erpUpdatedEl) {
+                        if (p.erp_updated_at) {
+                            erpUpdatedEl.innerHTML = `<i class="fa-regular fa-clock mr-1"></i>ข้อมูล ณ วันที่ ${escapeHTML(p.erp_updated_at)}`;
+                            erpUpdatedEl.classList.remove('hidden');
+                        } else {
+                            erpUpdatedEl.classList.add('hidden');
+                        }
+                    }
+                    const unitLabel = escapeHTML(p.unit || 'ชิ้น');
+                    branchGrid.innerHTML = p.branch_stocks.map(b => {
+                        const onHand = Number(b.onHand) || 0;
+                        const reserved = Number(b.reserved) || 0;
+                        const incoming = Number(b.incoming) || 0;
+                        const avail = b.available !== undefined ? (Number(b.available) || 0) : Math.max(0, onHand - reserved);
+                        const qtyColor = onHand > 0 ? 'text-emerald-600' : 'text-slate-400';
+                        return `
+                            <div class="bg-white border border-emerald-200/80 rounded-xl p-3.5 shadow-xs">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div>
+                                        <p class="text-xs font-bold text-slate-700">${escapeHTML(b.name || b.shortName || 'คลังสาขา')}</p>
+                                        <p class="text-[11px] text-slate-400 mt-0.5">คงเหลือในคลัง</p>
+                                    </div>
+                                    <div class="text-right">
+                                        <span class="text-2xl font-extrabold font-mono ${qtyColor}">${onHand.toLocaleString()}</span>
+                                        <span class="text-[11px] text-slate-400 ml-0.5">${unitLabel}</span>
+                                    </div>
+                                </div>
+                                <div class="grid grid-cols-3 gap-1.5 mt-3 pt-2.5 border-t border-slate-100 text-center text-[11px]">
+                                    <div class="bg-slate-50 rounded-lg py-1 px-1.5">
+                                        <div class="text-[10px] text-slate-400">พร้อมขาย</div>
+                                        <div class="font-bold font-mono ${avail > 0 ? 'text-blue-600' : 'text-slate-400'}">${avail.toLocaleString()}</div>
+                                    </div>
+                                    <div class="bg-slate-50 rounded-lg py-1 px-1.5">
+                                        <div class="text-[10px] text-slate-400">จอง</div>
+                                        <div class="font-bold font-mono ${reserved > 0 ? 'text-amber-600' : 'text-slate-400'}">${reserved.toLocaleString()}</div>
+                                    </div>
+                                    <div class="bg-slate-50 rounded-lg py-1 px-1.5">
+                                        <div class="text-[10px] text-slate-400">กำลังสั่งซื้อ</div>
+                                        <div class="font-bold font-mono ${incoming > 0 ? 'text-sky-600' : 'text-slate-400'}">${incoming.toLocaleString()}</div>
+                                    </div>
+                                </div>
+                            </div>`;
+                    }).join('');
+                } else {
+                    branchSection.classList.add('hidden');
+                    branchGrid.innerHTML = '';
+                }
             }
             
             const pdNoteEl = document.getElementById('pd_note');
@@ -1813,7 +1924,10 @@
                         <td class="p-4 text-blue-600 font-bold text-right">${pA}</td>
                         <td class="p-4 text-green-600 font-bold text-right">${pB}</td>
                         <td class="p-4 text-orange-600 font-bold text-right">${pC}</td>
-                        <td class="p-4 text-center font-bold text-slate-700">${p.stock_qty || 0}</td>
+                        <td class="p-4 text-center font-bold text-slate-700">
+                            <div>${p.stock_qty || 0}</div>
+                            ${renderProductBranchStockBadges(p, true)}
+                        </td>
                         <td class="p-4 text-center">
                             <label class="inline-flex items-center cursor-pointer select-none">
                                 <input type="checkbox" ${isCancelled ? 'checked' : ''} onchange="toggleProductCancelStatus('${escapeForJS(p.id)}', this.checked)" class="w-5 h-5 text-red-600 rounded border-gray-300 focus:ring-red-500 cursor-pointer transition-all">

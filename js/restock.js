@@ -1527,16 +1527,526 @@
             });
         }
 
-// ================== ระบบอัปเดตสต็อกและราคาต้นทุนจาก ERP ==================
+// ================== ระบบอัปเดตสต็อกและราคาจาก ERP (รองรับหลายสาขา + 3 ระดับราคา + ไฟล์ต้นทุนเดิม) ==================
         let erpPreviewState = {
+            fileName: '',
+            erpTimestamp: '',
+            parsedSheets: [],        // [{ name, shortName, timestamp, rowsCount, uniqueCount, itemsMap, hasOnHand, hasReserved, hasIncoming, hasAvailable, hasDirectPrices, hasCost }]
+            selectedSheets: [],      // array of sheet names currently checked
+            updateStock: true,
+            updatePrices: true,
+            updateCost: true,
+            searchQuery: '',
             matchedToUpdate: [],
             matchedUnchanged: [],
             notFoundInSystem: [],
-            fileName: '',
-            hasOnHand: true,
+            hasOnHand: false,
+            hasDirectPrices: false,
             hasCost: false,
+            hasBranchData: false,
             activeTab: 'update'
         };
+
+        function getErpShortBranchName(sheetName) {
+            const s = String(sheetName || '').trim();
+            if (!s) return 'คลังหลัก';
+            if (s.includes('เขาย้อย') || s.includes('เพชรบุรี')) return 'เขาย้อย';
+            if (s.includes('กรุงเทพ') || s.includes('สำนักงานใหญ่')) return 'กรุงเทพฯ';
+            return s.replace(/^สาขา\s*/, '').trim() || s;
+        }
+        window.getErpShortBranchName = getErpShortBranchName;
+
+        function roundErpNumber(val, decimals = 3) {
+            const factor = Math.pow(10, decimals);
+            return Math.round((Number(val) || 0) * factor) / factor;
+        }
+
+        function parseErpNumericCell(val, allowZero = true) {
+            if (val === undefined || val === null) return null;
+            if (typeof val === 'number') {
+                if (isNaN(val)) return null;
+                if (!allowZero && val <= 0) return null;
+                return val;
+            }
+            const str = String(val).replace(/,/g, '').trim();
+            if (str === '' || str === '-' || str.toLowerCase() === 'null' || str.toLowerCase() === 'n/a') return null;
+            const num = parseFloat(str);
+            if (isNaN(num)) return null;
+            if (!allowZero && num <= 0) return null;
+            return num;
+        }
+
+        function detectErpHeaderMapping(rowArr) {
+            if (!Array.isArray(rowArr)) return null;
+            const cleanStr = s => String(s || '').trim().toLowerCase().replace(/[\s_\-.]/g, '');
+
+            let idIdx = -1;
+            let nameIdx = -1;
+            let onHandIdx = -1;
+            let reservedIdx = -1;
+            let incomingIdx = -1;
+            let availableIdx = -1;
+            let priceAIdx = -1;
+            let priceBIdx = -1;
+            let priceCIdx = -1;
+            let costIdx = -1;
+
+            rowArr.forEach((cell, idx) => {
+                const raw = String(cell || '').trim();
+                if (!raw) return;
+                const c = raw.toLowerCase();
+                const cl = cleanStr(raw);
+
+                if (idIdx === -1 && (
+                    c === 'รหัสสินค้า' || c === 'รหัส' || c === 'รหัสอะไหล่' ||
+                    c === 'item code' || c === 'item id' || c === 'product id' ||
+                    cl === 'itemcode' || cl === 'itemid' || cl === 'productid' || cl === 'partno' || cl === 'code' || cl === 'id'
+                )) {
+                    idIdx = idx;
+                    return;
+                }
+
+                if (nameIdx === -1 && (
+                    c === 'รายละเอียด' || c === 'ชื่อสินค้า' || c === 'ชื่อ' || c === 'ชื่ออะไหล่' ||
+                    c === 'description' || c === 'item description' || c === 'item name' ||
+                    cl === 'itemdescription' || cl === 'itemname' || cl === 'productname' || cl === 'description' || cl === 'name'
+                )) {
+                    nameIdx = idx;
+                    return;
+                }
+
+                if (onHandIdx === -1 && (
+                    c === 'คงเหลือ' || c === 'ยอดคงเหลือ' || c === 'จำนวนคงเหลือ' || c === 'จำนวน' ||
+                    c === 'qty on hand' || c === 'on hand' || c === 'onhand' || c === 'stock' || c === 'stock_qty' ||
+                    cl === 'qtyonhand' || cl === 'onhand' || cl === 'qty' || cl === 'quantity' || cl === 'stockqty'
+                )) {
+                    onHandIdx = idx;
+                    return;
+                }
+
+                if (reservedIdx === -1 && (
+                    c === 'จอง' || c === 'ยอดจอง' || c === 'จำนวนจอง' ||
+                    c === 'reserved' || c === 'qty reserved' || cl === 'reserved' || cl === 'qtyreserved'
+                )) {
+                    reservedIdx = idx;
+                    return;
+                }
+
+                if (incomingIdx === -1 && (
+                    c === 'กำลังสั่งซื้อ' || c === 'สั่งซื้อ' || c === 'รอรับ' || c === 'ค้างรับ' ||
+                    c === 'on order' || c === 'incoming' || c === 'po qty' || cl === 'onorder' || cl === 'incoming' || cl === 'poqty'
+                )) {
+                    incomingIdx = idx;
+                    return;
+                }
+
+                if (availableIdx === -1 && (
+                    c === 'พร้อมขาย' || c === 'พร้อมใช้' || c === 'available' || c === 'available qty' ||
+                    cl === 'available' || cl === 'availableqty'
+                )) {
+                    availableIdx = idx;
+                    return;
+                }
+
+                if (priceAIdx === -1 && (
+                    c === 'ราคากลาง' || c === 'ราคาขายกลาง' || c === 'ราคา a' || c === 'price a' || c === 'price_a' ||
+                    cl === 'pricea' || cl === 'standardprice' || cl === 'listprice'
+                )) {
+                    priceAIdx = idx;
+                    return;
+                }
+
+                if (priceBIdx === -1 && (
+                    c === 'ราคาตัวแทน' || c === 'ราคา b' || c === 'price b' || c === 'price_b' ||
+                    cl === 'priceb' || cl === 'dealerprice' || cl === 'agentprice'
+                )) {
+                    priceBIdx = idx;
+                    return;
+                }
+
+                if (priceCIdx === -1 && (
+                    c === 'ราคาในเครือ' || c === 'ราคา c' || c === 'price c' || c === 'price_c' ||
+                    cl === 'pricec' || cl === 'groupprice' || cl === 'internalprice'
+                )) {
+                    priceCIdx = idx;
+                    return;
+                }
+
+                if (costIdx === -1 && (
+                    c === 'cost' || c === 'unit cost' || c === 'item cost' || c === 'ราคาต้นทุน' || c === 'ต้นทุน' ||
+                    c === 'ต้นทุนต่อหน่วย' || c === 'standard cost' || c === 'avg cost' || c === 'average cost' || c === 'ราคาซื้อ' ||
+                    cl === 'unitcost' || cl === 'itemcost' || cl === 'standardcost' || cl === 'avgcost' || cl === 'averagecost' || cl === 'cost' || cl === 'unitprice'
+                )) {
+                    costIdx = idx;
+                }
+            });
+
+            // ถ้าไม่มีคอลัมน์ "คงเหลือ" แต่มี "พร้อมขาย" (available) ให้ใช้แทนได้
+            if (onHandIdx === -1 && availableIdx !== -1) {
+                onHandIdx = availableIdx;
+            }
+
+            const hasDataCol = (onHandIdx !== -1 || priceAIdx !== -1 || priceBIdx !== -1 || priceCIdx !== -1 || costIdx !== -1);
+            if (idIdx === -1 || !hasDataCol) return null;
+
+            return {
+                idIdx, nameIdx, onHandIdx, reservedIdx, incomingIdx, availableIdx,
+                priceAIdx, priceBIdx, priceCIdx, costIdx
+            };
+        }
+
+        function parseErpWorkbookSheets(workbook) {
+            const parsedSheets = [];
+            let globalTimestamp = '';
+
+            workbook.SheetNames.forEach(sheetName => {
+                const sheet = workbook.Sheets[sheetName];
+                if (!sheet) return;
+                const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+                if (!aoa || aoa.length === 0) return;
+
+                let sheetTimestamp = '';
+                let headerRowIdx = -1;
+                let mapping = null;
+
+                // สแกน 15 แถวแรกเพื่อหาแถววันที่และแถวหัวคอลัมน์จริง
+                const scanLimit = Math.min(aoa.length, 15);
+                for (let r = 0; r < scanLimit; r++) {
+                    const row = aoa[r];
+                    if (!Array.isArray(row)) continue;
+
+                    // ตรวจจับข้อความ "ข้อมูล ณ วันที่ ..."
+                    for (let c = 0; c < Math.min(row.length, 4); c++) {
+                        const txt = String(row[c] || '').trim();
+                        if (txt.includes('ข้อมูล ณ วันที่') || txt.toLowerCase().includes('as of')) {
+                            const cleanedTs = txt.replace(/^ข้อมูล\s*ณ\s*วันที่\s*/i, '').trim();
+                            if (!sheetTimestamp && cleanedTs) sheetTimestamp = cleanedTs;
+                            if (!globalTimestamp && cleanedTs) globalTimestamp = cleanedTs;
+                        }
+                    }
+
+                    const detected = detectErpHeaderMapping(row);
+                    if (detected) {
+                        headerRowIdx = r;
+                        mapping = detected;
+                        break;
+                    }
+                }
+
+                if (headerRowIdx === -1 || !mapping) return;
+
+                const itemsMap = {};
+                let dataRowsCount = 0;
+
+                for (let r = headerRowIdx + 1; r < aoa.length; r++) {
+                    const row = aoa[r];
+                    if (!Array.isArray(row) || row.length === 0) continue;
+
+                    const rawId = String(row[mapping.idIdx] !== undefined ? row[mapping.idIdx] : '').trim();
+                    if (!rawId) continue;
+
+                    // ข้ามแถวหัวตารางซ้ำหรือแถววันที่ซ้ำ (กรณี Export CSV ต่อท้ายกัน)
+                    const lowId = rawId.toLowerCase();
+                    if (
+                        rawId === 'รหัสสินค้า' || lowId === 'item code' || lowId === 'item id' || lowId === 'product id' ||
+                        rawId.startsWith('ข้อมูล ณ วันที่') || rawId.startsWith('รวม') || lowId === 'total'
+                    ) {
+                        continue;
+                    }
+
+                    dataRowsCount++;
+                    const rawName = mapping.nameIdx !== -1 ? String(row[mapping.nameIdx] || '').trim() : '';
+                    const onHand = mapping.onHandIdx !== -1 ? parseErpNumericCell(row[mapping.onHandIdx], true) : null;
+                    const reserved = mapping.reservedIdx !== -1 ? parseErpNumericCell(row[mapping.reservedIdx], true) : null;
+                    const incoming = mapping.incomingIdx !== -1 ? parseErpNumericCell(row[mapping.incomingIdx], true) : null;
+                    const available = mapping.availableIdx !== -1 ? parseErpNumericCell(row[mapping.availableIdx], true) : null;
+                    // ราคาขาย: หากช่องว่างหรือ <= 0 ให้ถือว่า null (ไม่ทับราคาเดิมในระบบ)
+                    const priceA = mapping.priceAIdx !== -1 ? parseErpNumericCell(row[mapping.priceAIdx], false) : null;
+                    const priceB = mapping.priceBIdx !== -1 ? parseErpNumericCell(row[mapping.priceBIdx], false) : null;
+                    const priceC = mapping.priceCIdx !== -1 ? parseErpNumericCell(row[mapping.priceCIdx], false) : null;
+                    const cost = mapping.costIdx !== -1 ? parseErpNumericCell(row[mapping.costIdx], true) : null;
+
+                    if (!itemsMap[rawId]) {
+                        itemsMap[rawId] = {
+                            id: rawId,
+                            name: rawName,
+                            onHand: onHand,
+                            reserved: reserved,
+                            incoming: incoming,
+                            available: available,
+                            priceA: priceA,
+                            priceB: priceB,
+                            priceC: priceC,
+                            cost: cost,
+                            count: 1
+                        };
+                    } else {
+                        const ex = itemsMap[rawId];
+                        if (onHand !== null) ex.onHand = roundErpNumber((ex.onHand !== null ? ex.onHand : 0) + onHand);
+                        if (reserved !== null) ex.reserved = roundErpNumber((ex.reserved !== null ? ex.reserved : 0) + reserved);
+                        if (incoming !== null) ex.incoming = roundErpNumber((ex.incoming !== null ? ex.incoming : 0) + incoming);
+                        if (available !== null) ex.available = roundErpNumber((ex.available !== null ? ex.available : 0) + available);
+                        if (priceA !== null) ex.priceA = priceA;
+                        if (priceB !== null) ex.priceB = priceB;
+                        if (priceC !== null) ex.priceC = priceC;
+                        if (cost !== null) ex.cost = cost;
+                        if (!ex.name && rawName) ex.name = rawName;
+                        ex.count += 1;
+                    }
+                }
+
+                parsedSheets.push({
+                    name: sheetName,
+                    shortName: getErpShortBranchName(sheetName),
+                    timestamp: sheetTimestamp,
+                    rowsCount: dataRowsCount,
+                    uniqueCount: Object.keys(itemsMap).length,
+                    itemsMap: itemsMap,
+                    hasOnHand: mapping.onHandIdx !== -1,
+                    hasReserved: mapping.reservedIdx !== -1,
+                    hasIncoming: mapping.incomingIdx !== -1,
+                    hasAvailable: mapping.availableIdx !== -1,
+                    hasDirectPrices: (mapping.priceAIdx !== -1 || mapping.priceBIdx !== -1 || mapping.priceCIdx !== -1),
+                    hasCost: mapping.costIdx !== -1
+                });
+            });
+
+            return { parsedSheets, globalTimestamp };
+        }
+        window.parseErpWorkbookSheets = parseErpWorkbookSheets;
+
+        function normalizeBranchStocksForCompare(list) {
+            if (!Array.isArray(list) || list.length === 0) return [];
+            return list.map(b => ({
+                name: String(b.name || ''),
+                shortName: String(b.shortName || getErpShortBranchName(b.name || '')),
+                onHand: roundErpNumber(b.onHand || 0),
+                reserved: roundErpNumber(b.reserved || 0),
+                incoming: roundErpNumber(b.incoming || 0),
+                available: roundErpNumber(b.available !== undefined ? b.available : ((b.onHand || 0) - (b.reserved || 0)))
+            }));
+        }
+
+        function recomputeErpPreviewComparison() {
+            const activeSheets = erpPreviewState.parsedSheets.filter(s => erpPreviewState.selectedSheets.includes(s.name));
+            const hasOnHand = activeSheets.some(s => s.hasOnHand);
+            const hasDirectPrices = activeSheets.some(s => s.hasDirectPrices);
+            const hasCost = activeSheets.some(s => s.hasCost);
+            const hasBranchData = hasOnHand && (
+                erpPreviewState.parsedSheets.length > 1 ||
+                activeSheets.some(s => s.hasReserved || s.hasIncoming || s.hasAvailable || !/^(sheet\d*|data|export|table)$/i.test(s.name.trim()))
+            );
+
+            // รวมข้อมูลจากทุกชีตที่เลือก
+            const combinedMap = {};
+            activeSheets.forEach(sh => {
+                Object.keys(sh.itemsMap).forEach(id => {
+                    const row = sh.itemsMap[id];
+                    if (!combinedMap[id]) {
+                        combinedMap[id] = {
+                            id: id,
+                            name: row.name || '',
+                            totalOnHand: null,
+                            totalReserved: 0,
+                            totalIncoming: 0,
+                            totalAvailable: null,
+                            priceA: null,
+                            priceB: null,
+                            priceC: null,
+                            cost: null,
+                            perBranch: {}
+                        };
+                    }
+                    const entry = combinedMap[id];
+                    if (!entry.name && row.name) entry.name = row.name;
+                    if (row.onHand !== null) {
+                        entry.totalOnHand = roundErpNumber((entry.totalOnHand !== null ? entry.totalOnHand : 0) + row.onHand);
+                    }
+                    if (row.reserved !== null) entry.totalReserved = roundErpNumber(entry.totalReserved + row.reserved);
+                    if (row.incoming !== null) entry.totalIncoming = roundErpNumber(entry.totalIncoming + row.incoming);
+                    if (row.available !== null) {
+                        entry.totalAvailable = roundErpNumber((entry.totalAvailable !== null ? entry.totalAvailable : 0) + row.available);
+                    }
+                    if (row.priceA !== null && entry.priceA === null) entry.priceA = row.priceA;
+                    if (row.priceB !== null && entry.priceB === null) entry.priceB = row.priceB;
+                    if (row.priceC !== null && entry.priceC === null) entry.priceC = row.priceC;
+                    if (row.cost !== null) entry.cost = row.cost;
+
+                    entry.perBranch[sh.name] = {
+                        name: sh.name,
+                        shortName: sh.shortName,
+                        onHand: row.onHand !== null ? roundErpNumber(row.onHand) : 0,
+                        reserved: row.reserved !== null ? roundErpNumber(row.reserved) : 0,
+                        incoming: row.incoming !== null ? roundErpNumber(row.incoming) : 0,
+                        available: row.available !== null ? roundErpNumber(row.available) : roundErpNumber((row.onHand || 0) - (row.reserved || 0))
+                    };
+                });
+            });
+
+            const allProducts = (typeof db !== 'undefined' && Array.isArray(db.products)) ? db.products : [];
+            const productLookup = new Map();
+            allProducts.forEach(p => {
+                if (p && p.id !== undefined && p.id !== null) {
+                    productLookup.set(String(p.id).trim(), p);
+                }
+            });
+
+            const doStock = hasOnHand && erpPreviewState.updateStock;
+            const doDirectPrices = hasDirectPrices && erpPreviewState.updatePrices;
+            const doCost = hasCost && !hasDirectPrices && erpPreviewState.updateCost;
+
+            const matchedToUpdate = [];
+            const matchedUnchanged = [];
+            const notFoundInSystem = [];
+
+            Object.keys(combinedMap).forEach(id => {
+                const item = combinedMap[id];
+                const prod = productLookup.get(id);
+
+                // สร้างรายการ branch_stocks ตามลำดับชีตที่เลือก (สาขาที่ไม่มีรหัสนี้จะแสดง 0 ให้เห็นชัดเจน)
+                const branchStocks = hasBranchData ? activeSheets.map(sh => {
+                    if (item.perBranch[sh.name]) return item.perBranch[sh.name];
+                    return {
+                        name: sh.name,
+                        shortName: sh.shortName,
+                        onHand: 0,
+                        reserved: 0,
+                        incoming: 0,
+                        available: 0
+                    };
+                }) : [];
+
+                if (prod) {
+                    const currentStock = roundErpNumber(parseFloat(prod.stock_qty) || 0);
+                    const itemHasStock = doStock && item.totalOnHand !== null;
+                    const newStock = itemHasStock ? item.totalOnHand : currentStock;
+                    const stockDiff = roundErpNumber(newStock - currentStock);
+
+                    const oldBranchNorm = normalizeBranchStocksForCompare(prod.branch_stocks);
+                    const newBranchNorm = normalizeBranchStocksForCompare(branchStocks);
+                    const isBranchStockChanged = itemHasStock && hasBranchData && (JSON.stringify(oldBranchNorm) !== JSON.stringify(newBranchNorm));
+                    const isStockChanged = itemHasStock && Math.abs(stockDiff) > 0.0001;
+
+                    // ราคาขาย 3 ระดับ (ตรงจาก ERP)
+                    const currentCost = parseFloat(String(prod.cost || 0).replace(/,/g, '')) || 0;
+                    const currentPriceA = parseFloat(String(prod.price_a !== undefined && prod.price_a !== '' ? prod.price_a : (currentCost * 2.1)).replace(/,/g, '')) || 0;
+                    const currentPriceB = parseFloat(String(prod.price_b !== undefined && prod.price_b !== '' ? prod.price_b : (currentCost * 1.7)).replace(/,/g, '')) || 0;
+                    const currentPriceC = parseFloat(String(prod.price_c !== undefined && prod.price_c !== '' ? prod.price_c : (currentCost * 1.3)).replace(/,/g, '')) || 0;
+
+                    let newCost = currentCost;
+                    let costDiff = 0;
+                    let itemHasCost = false;
+                    let isCostChanged = false;
+
+                    let newPriceA = currentPriceA;
+                    let newPriceB = currentPriceB;
+                    let newPriceC = currentPriceC;
+                    let isPriceAChanged = false;
+                    let isPriceBChanged = false;
+                    let isPriceCChanged = false;
+                    let hasAnyDirectPriceValue = false;
+
+                    if (doDirectPrices) {
+                        if (item.priceA !== null) {
+                            hasAnyDirectPriceValue = true;
+                            newPriceA = roundErpNumber(item.priceA, 2);
+                            if (Math.abs(newPriceA - currentPriceA) > 0.005) isPriceAChanged = true;
+                        }
+                        if (item.priceB !== null) {
+                            hasAnyDirectPriceValue = true;
+                            newPriceB = roundErpNumber(item.priceB, 2);
+                            if (Math.abs(newPriceB - currentPriceB) > 0.005) isPriceBChanged = true;
+                        }
+                        if (item.priceC !== null) {
+                            hasAnyDirectPriceValue = true;
+                            newPriceC = roundErpNumber(item.priceC, 2);
+                            if (Math.abs(newPriceC - currentPriceC) > 0.005) isPriceCChanged = true;
+                        }
+                    } else if (doCost && item.cost !== null && !isNaN(item.cost)) {
+                        itemHasCost = true;
+                        newCost = roundErpNumber(item.cost, 2);
+                        costDiff = roundErpNumber(newCost - currentCost, 2);
+                        isCostChanged = Math.abs(costDiff) > 0.005;
+                        newPriceA = Math.round(newCost * 2.1 * 100) / 100;
+                        newPriceB = Math.round(newCost * 1.7 * 100) / 100;
+                        newPriceC = Math.round(newCost * 1.3 * 100) / 100;
+                    }
+
+                    const isDirectPriceChanged = isPriceAChanged || isPriceBChanged || isPriceCChanged;
+                    const isChanged = isStockChanged || isBranchStockChanged || isDirectPriceChanged || isCostChanged;
+
+                    const dataObj = {
+                        id: id,
+                        name: prod.name || item.name || 'ไม่ระบุชื่อ',
+                        unit: prod.unit || 'ชิ้น',
+                        currentStock: currentStock,
+                        newStock: newStock,
+                        stockDiff: stockDiff,
+                        hasOnHand: itemHasStock,
+                        isStockChanged: isStockChanged,
+                        isBranchStockChanged: isBranchStockChanged,
+                        branchStocks: branchStocks,
+                        totalReserved: item.totalReserved,
+                        totalIncoming: item.totalIncoming,
+                        totalAvailable: item.totalAvailable,
+                        currentCost: currentCost,
+                        newCost: newCost,
+                        costDiff: costDiff,
+                        hasCost: itemHasCost,
+                        isCostChanged: isCostChanged,
+                        hasDirectPrices: doDirectPrices && hasAnyDirectPriceValue,
+                        erpPriceA: doDirectPrices ? item.priceA : null,
+                        erpPriceB: doDirectPrices ? item.priceB : null,
+                        erpPriceC: doDirectPrices ? item.priceC : null,
+                        currentPriceA: currentPriceA,
+                        currentPriceB: currentPriceB,
+                        currentPriceC: currentPriceC,
+                        newPriceA: newPriceA,
+                        newPriceB: newPriceB,
+                        newPriceC: newPriceC,
+                        isPriceAChanged: isPriceAChanged,
+                        isPriceBChanged: isPriceBChanged,
+                        isPriceCChanged: isPriceCChanged,
+                        isDirectPriceChanged: isDirectPriceChanged,
+                        isChanged: isChanged
+                    };
+
+                    if (isChanged) {
+                        matchedToUpdate.push(dataObj);
+                    } else {
+                        matchedUnchanged.push(dataObj);
+                    }
+                } else {
+                    notFoundInSystem.push({
+                        id: id,
+                        name: item.name || 'ไม่ระบุชื่อ',
+                        erpQty: item.totalOnHand,
+                        branchStocks: branchStocks,
+                        erpPriceA: item.priceA,
+                        erpPriceB: item.priceB,
+                        erpPriceC: item.priceC,
+                        erpCost: item.cost
+                    });
+                }
+            });
+
+            // เรียงลำดับ: รายการที่สต็อกเปลี่ยนขึ้นก่อน ตามด้วยราคาเปลี่ยน
+            matchedToUpdate.sort((a, b) => {
+                if (a.isStockChanged !== b.isStockChanged) return (b.isStockChanged ? 1 : 0) - (a.isStockChanged ? 1 : 0);
+                if (a.isStockChanged && b.isStockChanged) return Math.abs(b.stockDiff) - Math.abs(a.stockDiff);
+                if (a.isDirectPriceChanged !== b.isDirectPriceChanged) return (b.isDirectPriceChanged ? 1 : 0) - (a.isDirectPriceChanged ? 1 : 0);
+                if (a.isCostChanged && b.isCostChanged) return Math.abs(b.costDiff) - Math.abs(a.costDiff);
+                return String(a.id).localeCompare(String(b.id));
+            });
+
+            erpPreviewState.hasOnHand = hasOnHand;
+            erpPreviewState.hasDirectPrices = hasDirectPrices;
+            erpPreviewState.hasCost = hasCost;
+            erpPreviewState.hasBranchData = hasBranchData;
+            erpPreviewState.matchedToUpdate = matchedToUpdate;
+            erpPreviewState.matchedUnchanged = matchedUnchanged;
+            erpPreviewState.notFoundInSystem = notFoundInSystem;
+        }
 
         window.triggerErpStockUpload = function() {
             if (!isLoggedIn || !currentUser) {
@@ -1545,7 +2055,7 @@
             }
             const canSync = currentUser.role === 'ADMIN' || currentUser.role === 'Manager' || currentUser.role === 'StoreOfficer' || hasAccess('view-restock');
             if (!canSync) {
-                showToast('คุณไม่มีสิทธิ์ในการอัปเดตสต็อกหรือต้นทุน', 'error');
+                showToast('คุณไม่มีสิทธิ์ในการอัปเดตสต็อกหรือราคา', 'error');
                 return;
             }
             const input = document.getElementById('erpStockFileInput');
@@ -1564,198 +2074,66 @@
                 try {
                     const data = new Uint8Array(e.target.result);
                     const workbook = XLSX.read(data, { type: 'array' });
-                    const sheetName = workbook.SheetNames[0];
-                    const sheet = workbook.Sheets[sheetName];
-                    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
 
-                    if (!rows || rows.length === 0) {
+                    if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
                         hideLoading();
                         Swal.fire({
                             icon: 'error',
                             title: 'ไฟล์ว่างเปล่า',
-                            text: 'ไม่พบข้อมูลในไฟล์ที่เลือก กรุณาตรวจสอบไฟล์อีกครั้ง',
+                            text: 'ไม่พบชีตข้อมูลในไฟล์ที่เลือก กรุณาตรวจสอบไฟล์อีกครั้ง',
                             customClass: { popup: 'rounded-2xl' }
                         });
                         return;
                     }
 
-                    const firstRow = rows[0];
-                    const keys = Object.keys(firstRow);
+                    const { parsedSheets, globalTimestamp } = parseErpWorkbookSheets(workbook);
 
-                    const cleanStr = s => String(s || '').trim().toLowerCase().replace(/[\s_\-.]/g, '');
-
-                    // ตรวจหาคอลัมน์รหัสสินค้า (Item ID / รหัสสินค้า)
-                    const idKey = keys.find(k => {
-                        const c = k.trim().toLowerCase();
-                        const cl = cleanStr(k);
-                        return c === 'รหัสสินค้า' || c === 'รหัส' || c === 'item code' || c === 'item id' || c === 'product id' ||
-                               cl === 'itemcode' || cl === 'itemid' || cl === 'productid' || cl === 'partno' || cl === 'code' || cl === 'id';
-                    });
-
-                    // ตรวจหาคอลัมน์ยอดคงเหลือ (Qty On Hand / On Hand / ยอดคงเหลือ)
-                    const onHandKey = keys.find(k => {
-                        const c = k.trim().toLowerCase();
-                        const cl = cleanStr(k);
-                        return c === 'qty on hand' || c === 'on hand' || c === 'onhand' || c === 'available' || c === 'ยอดคงเหลือ' || c === 'จำนวน' || c === 'คงเหลือ' || c === 'stock' || c === 'stock_qty' ||
-                               cl === 'qtyonhand' || cl === 'onhand' || cl === 'qty' || cl === 'quantity' || cl === 'available' || cl === 'stockqty';
-                    });
-
-                    // ตรวจหาคอลัมน์ชื่อสินค้า (Item Description / ชื่อสินค้า)
-                    const nameKey = keys.find(k => {
-                        const c = k.trim().toLowerCase();
-                        const cl = cleanStr(k);
-                        return c === 'ชื่อสินค้า' || c === 'ชื่อ' || c === 'description' || c === 'item description' || c === 'item name' ||
-                               cl === 'itemdescription' || cl === 'itemname' || cl === 'productname' || cl === 'description' || cl === 'name' || cl === 'รายละเอียด';
-                    });
-
-                    // ตรวจหาคอลัมน์ราคาต้นทุน (Cost / Unit Cost / ราคาต้นทุน / ต้นทุน)
-                    const costKey = keys.find(k => {
-                        const c = k.trim().toLowerCase();
-                        const cl = cleanStr(k);
-                        return c === 'cost' || c === 'unit cost' || c === 'item cost' || c === 'ราคาต้นทุน' || c === 'ต้นทุน' || c === 'ต้นทุนต่อหน่วย' ||
-                               c === 'standard cost' || c === 'avg cost' || c === 'average cost' || c === 'ราคาซื้อ' ||
-                               cl === 'unitcost' || cl === 'itemcost' || cl === 'standardcost' || cl === 'avgcost' || cl === 'averagecost' || cl === 'cost' || cl === 'unitprice';
-                    });
-
-                    if (!idKey || (!onHandKey && !costKey)) {
+                    if (parsedSheets.length === 0) {
                         hideLoading();
+                        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                        const previewRows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' }).slice(0, 3);
+                        const sampleHeaders = previewRows.flat().filter(Boolean).slice(0, 12).join(', ');
                         Swal.fire({
                             icon: 'error',
                             title: 'โครงสร้างไฟล์ไม่ถูกต้อง',
-                            html: `ไฟล์ต้องมีคอลัมน์ <b>"รหัสสินค้า (Item ID / รหัสสินค้า)"</b> ร่วมกับอย่างน้อยหนึ่งรายการดังต่อไปนี้:<br><br>
+                            html: `ไฟล์ต้องมีคอลัมน์ <b>"รหัสสินค้า (Item ID)"</b> ร่วมกับอย่างน้อยหนึ่งกลุ่มข้อมูลต่อไปนี้:<br><br>
                                    <ul class="text-left text-xs list-disc pl-6 space-y-1 text-slate-600">
-                                       <li><b>ยอดคงเหลือ:</b> Qty On Hand, On Hand, ยอดคงเหลือ, จำนวน</li>
-                                       <li><b>ราคาต้นทุน:</b> Cost, Unit Cost, ราคาต้นทุน, ต้นทุน</li>
+                                       <li><b>สต็อก:</b> คงเหลือ, ยอดคงเหลือ, Qty On Hand, พร้อมขาย</li>
+                                       <li><b>ราคาขาย 3 ระดับ:</b> ราคากลาง, ราคาตัวแทน, ราคาในเครือ</li>
+                                       <li><b>ราคาต้นทุน (แบบเดิม):</b> Cost, Unit Cost, ราคาต้นทุน</li>
                                    </ul><br>
-                                   <span class="text-xs text-slate-500">คอลัมน์ที่ตรวจพบในไฟล์: ${keys.join(', ')}</span>`,
+                                   <span class="text-xs text-slate-500">ตัวอย่างหัวคอลัมน์ที่พบ: ${escapeHTML(sampleHeaders || 'ไม่พบข้อมูล')}</span>`,
                             customClass: { popup: 'rounded-2xl' }
                         });
                         return;
                     }
 
-                    const erpMap = {};
-                    rows.forEach(r => {
-                        const rawId = String(r[idKey] || '').trim();
-                        if (!rawId) return;
+                    erpPreviewState = {
+                        fileName: file.name,
+                        erpTimestamp: globalTimestamp,
+                        parsedSheets: parsedSheets,
+                        selectedSheets: parsedSheets.map(s => s.name),
+                        updateStock: true,
+                        updatePrices: true,
+                        updateCost: true,
+                        searchQuery: '',
+                        matchedToUpdate: [],
+                        matchedUnchanged: [],
+                        notFoundInSystem: [],
+                        hasOnHand: false,
+                        hasDirectPrices: false,
+                        hasCost: false,
+                        hasBranchData: false,
+                        activeTab: 'update'
+                    };
 
-                        const rawName = nameKey ? String(r[nameKey] || '').trim() : '';
-
-                        let qty = null;
-                        if (onHandKey && r[onHandKey] !== undefined && r[onHandKey] !== '') {
-                            const qStr = String(r[onHandKey]).replace(/,/g, '').trim();
-                            const qVal = parseFloat(qStr);
-                            if (!isNaN(qVal)) qty = qVal;
-                        }
-
-                        let cost = null;
-                        if (costKey && r[costKey] !== undefined && r[costKey] !== '') {
-                            const cStr = String(r[costKey]).replace(/,/g, '').trim();
-                            const cVal = parseFloat(cStr);
-                            if (!isNaN(cVal)) cost = cVal;
-                        }
-
-                        if (!erpMap[rawId]) {
-                            erpMap[rawId] = { id: rawId, name: rawName, qty: qty, cost: cost, count: 1 };
-                        } else {
-                            if (qty !== null) {
-                                erpMap[rawId].qty = (erpMap[rawId].qty !== null ? erpMap[rawId].qty : 0) + qty;
-                            }
-                            if (cost !== null) {
-                                erpMap[rawId].cost = cost;
-                            }
-                            erpMap[rawId].count += 1;
-                            if (!erpMap[rawId].name && rawName) erpMap[rawId].name = rawName;
-                        }
-                    });
-
-                    const allProducts = (typeof db !== 'undefined' && db.products) ? db.products : [];
-                    const erpIds = Object.keys(erpMap);
-
-                    const hasOnHand = !!onHandKey;
-                    const hasCost = !!costKey;
-
-                    const matchedToUpdate = [];
-                    const matchedUnchanged = [];
-                    const notFoundInSystem = [];
-
-                    erpIds.forEach(id => {
-                        const item = erpMap[id];
-                        const prod = allProducts.find(p => String(p.id).trim() === id);
-                        if (prod) {
-                            const currentStock = parseFloat(prod.stock_qty) || 0;
-                            const newStock = (hasOnHand && item.qty !== null) ? item.qty : currentStock;
-                            const stockDiff = newStock - currentStock;
-
-                            const currentCost = parseFloat(prod.cost) || 0;
-                            const itemHasCost = hasCost && item.cost !== null && !isNaN(item.cost);
-                            const newCost = itemHasCost ? item.cost : currentCost;
-                            const costDiff = newCost - currentCost;
-
-                            const isStockChanged = hasOnHand && item.qty !== null && stockDiff !== 0;
-                            const isCostChanged = itemHasCost && Math.abs(costDiff) > 0.001;
-                            const isChanged = isStockChanged || isCostChanged;
-
-                            const newPriceA = Math.round(newCost * 2.1 * 100) / 100;
-                            const newPriceB = Math.round(newCost * 1.7 * 100) / 100;
-                            const newPriceC = Math.round(newCost * 1.3 * 100) / 100;
-
-                            const dataObj = {
-                                id: id,
-                                name: prod.name || item.name || 'ไม่ระบุชื่อ',
-                                unit: prod.unit || 'ชิ้น',
-                                currentStock: currentStock,
-                                newStock: newStock,
-                                stockDiff: stockDiff,
-                                hasOnHand: hasOnHand && item.qty !== null,
-                                isStockChanged: isStockChanged,
-                                currentCost: currentCost,
-                                newCost: newCost,
-                                costDiff: costDiff,
-                                hasCost: itemHasCost,
-                                isCostChanged: isCostChanged,
-                                newPriceA: newPriceA,
-                                newPriceB: newPriceB,
-                                newPriceC: newPriceC,
-                                isChanged: isChanged
-                            };
-
-                            if (isChanged) {
-                                matchedToUpdate.push(dataObj);
-                            } else {
-                                matchedUnchanged.push(dataObj);
-                            }
-                        } else {
-                            notFoundInSystem.push({
-                                id: id,
-                                name: item.name || 'ไม่ระบุชื่อ',
-                                erpQty: item.qty,
-                                erpCost: item.cost
-                            });
-                        }
-                    });
-
-                    // จัดเรียง: รายการที่มียอดเปลี่ยนแปลงแสดงขึ้นมาก่อน
-                    matchedToUpdate.sort((a, b) => {
-                        if (a.isStockChanged && b.isStockChanged) {
-                            return Math.abs(b.stockDiff) - Math.abs(a.stockDiff);
-                        }
-                        if (a.isCostChanged && b.isCostChanged) {
-                            return Math.abs(b.costDiff) - Math.abs(a.costDiff);
-                        }
-                        return (b.isStockChanged ? 1 : 0) - (a.isStockChanged ? 1 : 0);
-                    });
+                    recomputeErpPreviewComparison();
+                    erpPreviewState.activeTab = erpPreviewState.matchedToUpdate.length > 0
+                        ? 'update'
+                        : (erpPreviewState.matchedUnchanged.length > 0 ? 'unchanged' : 'notfound');
 
                     hideLoading();
-                    erpPreviewState = {
-                        matchedToUpdate: matchedToUpdate,
-                        matchedUnchanged: matchedUnchanged,
-                        notFoundInSystem: notFoundInSystem,
-                        fileName: file.name,
-                        hasOnHand: hasOnHand,
-                        hasCost: hasCost,
-                        activeTab: matchedToUpdate.length > 0 ? 'update' : (matchedUnchanged.length > 0 ? 'unchanged' : 'notfound')
-                    };
-                    renderErpStockPreviewModal();
+                    renderErpStockPreviewModal(true);
                 } catch (err) {
                     hideLoading();
                     console.error(err);
@@ -1781,184 +2159,312 @@
 
         window.setErpPreviewTab = function(tab) {
             erpPreviewState.activeTab = tab;
-            renderErpStockPreviewModal();
+            refreshErpPreviewModalBody();
         };
 
-        function renderErpStockPreviewModal() {
-            const { matchedToUpdate, matchedUnchanged, notFoundInSystem, fileName, hasOnHand, hasCost, activeTab } = erpPreviewState;
+        window.toggleErpPreviewSheet = function(sheetName, checked) {
+            const set = new Set(erpPreviewState.selectedSheets);
+            if (checked) set.add(sheetName);
+            else set.delete(sheetName);
+
+            // ป้องกันการเอาออกหมดทุกชีต
+            if (set.size === 0) {
+                showToast('กรุณาเลือกอย่างน้อย 1 ชีตสาขา', 'warning');
+                refreshErpPreviewModalBody();
+                return;
+            }
+            erpPreviewState.selectedSheets = erpPreviewState.parsedSheets
+                .filter(s => set.has(s.name))
+                .map(s => s.name);
+            recomputeErpPreviewComparison();
+            refreshErpPreviewModalBody();
+        };
+
+        window.toggleErpPreviewOption = function(optKey, checked) {
+            erpPreviewState[optKey] = !!checked;
+            recomputeErpPreviewComparison();
+            refreshErpPreviewModalBody();
+        };
+
+        window.onErpPreviewSearchInput = function(val) {
+            erpPreviewState.searchQuery = String(val || '');
+            refreshErpPreviewModalBody(true);
+        };
+
+        function formatErpMoney(num) {
+            if (num === null || num === undefined || isNaN(num)) return '-';
+            return '฿' + Number(num).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function buildErpBranchPillsHtml(branchStocks, totalReserved, totalIncoming) {
+            if (!Array.isArray(branchStocks) || branchStocks.length === 0) return '';
+            const pills = branchStocks.map(b => {
+                const qtyClass = b.onHand > 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-400 border-slate-200';
+                const extraTitle = `คงเหลือ ${b.onHand} | จอง ${b.reserved} | สั่งซื้อ ${b.incoming} | พร้อมขาย ${b.available}`;
+                return `<span title="${escapeHTML(b.name + ': ' + extraTitle)}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${qtyClass}">${escapeHTML(b.shortName)}: <b>${Number(b.onHand).toLocaleString()}</b></span>`;
+            }).join('');
+            let meta = '';
+            if ((totalReserved && totalReserved > 0) || (totalIncoming && totalIncoming > 0)) {
+                const parts = [];
+                if (totalReserved > 0) parts.push(`<span class="text-amber-600">จอง ${Number(totalReserved).toLocaleString()}</span>`);
+                if (totalIncoming > 0) parts.push(`<span class="text-sky-600">สั่งซื้อ ${Number(totalIncoming).toLocaleString()}</span>`);
+                meta = `<div class="text-[9.5px] mt-0.5 space-x-1.5">${parts.join(' · ')}</div>`;
+            }
+            return `<div class="flex flex-wrap justify-end gap-1 mt-1">${pills}</div>${meta}`;
+        }
+
+        function buildErpDirectPriceRowHtml(label, colorClass, oldVal, erpVal, newVal, isChanged) {
+            if (erpVal === null || erpVal === undefined) {
+                return `<div class="text-[10px] text-slate-400">${label}: ${formatErpMoney(oldVal)} <span class="italic text-[9px]">(คงเดิม)</span></div>`;
+            }
+            if (!isChanged) {
+                return `<div class="text-[10px] text-slate-500">${label}: <span class="font-mono">${formatErpMoney(newVal)}</span></div>`;
+            }
+            return `
+                <div class="text-[10px] whitespace-nowrap">
+                    <span class="font-semibold ${colorClass}">${label}:</span>
+                    <span class="font-mono text-slate-400 line-through">${formatErpMoney(oldVal)}</span>
+                    <i class="fa-solid fa-arrow-right text-[8px] text-slate-300 mx-0.5"></i>
+                    <b class="font-mono ${colorClass}">${formatErpMoney(newVal)}</b>
+                </div>`;
+        }
+
+        function buildErpPreviewModalInnerHtml() {
+            const {
+                fileName, erpTimestamp, parsedSheets, selectedSheets,
+                updateStock, updatePrices, updateCost, searchQuery,
+                matchedToUpdate, matchedUnchanged, notFoundInSystem,
+                hasOnHand, hasDirectPrices, hasCost, hasBranchData, activeTab
+            } = erpPreviewState;
+
             const totalErpItems = matchedToUpdate.length + matchedUnchanged.length + notFoundInSystem.length;
+            const showDirectPriceCol = hasDirectPrices && updatePrices;
+            const showLegacyCostCol = hasCost && !hasDirectPrices && updateCost;
+            const showStockCol = hasOnHand && updateStock;
+            const q = String(searchQuery || '').trim().toLowerCase();
+
+            const filterByQuery = list => {
+                if (!q) return list;
+                return list.filter(it =>
+                    String(it.id || '').toLowerCase().includes(q) ||
+                    String(it.name || '').toLowerCase().includes(q)
+                );
+            };
+
+            const colCount = 2 + (showStockCol ? 1 : 0) + (showDirectPriceCol ? 1 : 0) + (showLegacyCostCol ? 2 : 0) + (!showStockCol && !showDirectPriceCol && !showLegacyCostCol ? 1 : 0);
+
+            let tableHeaders = `<tr><th class="p-2.5">รหัสสินค้า</th><th class="p-2.5">ชื่อสินค้า</th>`;
+            if (showStockCol) {
+                tableHeaders += `<th class="p-2.5 text-right">${activeTab === 'notfound' ? 'สต็อกใน ERP (คงเหลือ)' : 'สต็อกคงเหลือ (เดิม ➔ ใหม่)'}</th>`;
+            }
+            if (showDirectPriceCol) {
+                tableHeaders += `<th class="p-2.5 text-right">ราคาขาย ERP (กลาง / ตัวแทน / ในเครือ)</th>`;
+            }
+            if (showLegacyCostCol) {
+                tableHeaders += `<th class="p-2.5 text-right">ต้นทุน (เดิม ➔ ERP)</th><th class="p-2.5 text-right">ราคาขายใหม่ (A / B / C)</th>`;
+            }
+            if (!showStockCol && !showDirectPriceCol && !showLegacyCostCol) {
+                tableHeaders += `<th class="p-2.5 text-center">สถานะ</th>`;
+            }
+            tableHeaders += `</tr>`;
 
             let tableRowsHtml = '';
-            let currentList = [];
+            let rawList = activeTab === 'update' ? matchedToUpdate : (activeTab === 'unchanged' ? matchedUnchanged : notFoundInSystem);
+            let currentList = filterByQuery(rawList);
 
-            if (activeTab === 'update') {
-                currentList = matchedToUpdate;
-                if (currentList.length === 0) {
-                    tableRowsHtml = `<tr><td colspan="${hasCost ? 6 : 5}" class="py-8 text-center text-slate-400">ข้อมูลในระบบตรงกับ ERP ทั้งหมดแล้ว ไม่มียอดที่ต้องปรับปรุง</td></tr>`;
-                } else {
-                    tableRowsHtml = currentList.slice(0, 100).map(it => {
-                        // Badge สต็อก
-                        let stockCell = `<span class="text-slate-400 italic">-</span>`;
-                        if (it.hasOnHand) {
-                            const diffBadge = it.stockDiff > 0 
-                                ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">+${it.stockDiff.toLocaleString()}</span>`
-                                : (it.stockDiff < 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">${it.stockDiff.toLocaleString()}</span>` : `<span class="text-[10px] text-slate-400 font-mono">ตรงกัน</span>`);
-                            stockCell = `
-                                <div class="text-right">
-                                    <span class="font-mono text-slate-400 text-[11px]">${it.currentStock.toLocaleString()}</span>
-                                    <i class="fa-solid fa-arrow-right text-[9px] text-slate-300 mx-1"></i>
-                                    <span class="font-mono font-bold text-blue-600">${it.newStock.toLocaleString()}</span>
-                                    <div class="mt-0.5">${diffBadge}</div>
-                                </div>`;
-                        }
-
-                        // Badge ราคาต้นทุน
-                        let costCell = '';
-                        if (hasCost) {
-                            if (it.hasCost) {
-                                const cDiffBadge = it.costDiff > 0
-                                    ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">+฿${it.costDiff.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>`
-                                    : (it.costDiff < 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">฿${it.costDiff.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>` : `<span class="text-[10px] text-slate-400 font-mono">ตรงกัน</span>`);
-                                costCell = `
-                                    <td class="p-2.5 text-right whitespace-nowrap">
-                                        <div>
-                                            <span class="font-mono text-slate-400 text-[11px]">฿${it.currentCost.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                                            <i class="fa-solid fa-arrow-right text-[9px] text-slate-300 mx-1"></i>
-                                            <span class="font-mono font-bold text-emerald-600">฿${it.newCost.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                                        </div>
-                                        <div class="mt-0.5">${cDiffBadge}</div>
-                                    </td>
-                                    <td class="p-2.5 text-right font-mono text-[10px] text-slate-500 whitespace-nowrap">
-                                        <div>A (2.1x): <b class="text-indigo-600">฿${it.newPriceA.toLocaleString(undefined, {minimumFractionDigits: 2})}</b></div>
-                                        <div>B (1.7x): <span class="text-slate-600">฿${it.newPriceB.toLocaleString(undefined, {minimumFractionDigits: 2})}</span></div>
-                                        <div>C (1.3x): <span class="text-slate-600">฿${it.newPriceC.toLocaleString(undefined, {minimumFractionDigits: 2})}</span></div>
-                                    </td>`;
-                            } else {
-                                costCell = `
-                                    <td class="p-2.5 text-right text-slate-400 text-xs italic">-</td>
-                                    <td class="p-2.5 text-right text-slate-400 text-xs italic">-</td>`;
-                            }
-                        }
-
+            if (currentList.length === 0) {
+                const emptyText = q
+                    ? `ไม่พบรายการที่ตรงกับคำค้นหา "${escapeHTML(searchQuery)}"`
+                    : (activeTab === 'update'
+                        ? 'ข้อมูลในระบบตรงกับ ERP ทั้งหมดแล้ว ไม่มียอดที่ต้องปรับปรุง'
+                        : (activeTab === 'unchanged' ? 'ไม่มีรายการที่ยอดตรงกัน' : 'ทุกรายการในไฟล์มีอยู่ในระบบครบถ้วน'));
+                tableRowsHtml = `<tr><td colspan="${colCount}" class="py-8 text-center text-slate-400 text-xs">${emptyText}</td></tr>`;
+            } else {
+                const displayLimit = 120;
+                tableRowsHtml = currentList.slice(0, displayLimit).map(it => {
+                    if (activeTab === 'notfound') {
+                        const stockTd = showStockCol ? `
+                            <td class="p-2.5 text-right whitespace-nowrap">
+                                <div class="font-mono font-bold text-slate-700">${it.erpQty !== null ? Number(it.erpQty).toLocaleString() : '-'}</div>
+                                ${buildErpBranchPillsHtml(it.branchStocks, 0, 0)}
+                            </td>` : '';
+                        const priceTd = showDirectPriceCol ? `
+                            <td class="p-2.5 text-right font-mono text-[10px] text-slate-600 whitespace-nowrap">
+                                <div>กลาง: <b>${formatErpMoney(it.erpPriceA)}</b></div>
+                                <div>ตัวแทน: <b>${formatErpMoney(it.erpPriceB)}</b></div>
+                                <div>ในเครือ: <b>${formatErpMoney(it.erpPriceC)}</b></div>
+                            </td>` : '';
+                        const costTd = showLegacyCostCol ? `
+                            <td class="p-2.5 text-right font-mono text-slate-700">${formatErpMoney(it.erpCost)}</td>
+                            <td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">ไม่พบในระบบ</span></td>` : '';
+                        const fallbackTd = (!showStockCol && !showDirectPriceCol && !showLegacyCostCol)
+                            ? `<td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">ไม่พบในระบบ</span></td>` : '';
                         return `
                             <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
-                                <td class="p-2.5 font-mono text-slate-500 whitespace-nowrap">${escapeHTML(it.id)}</td>
-                                <td class="p-2.5 font-medium text-slate-800">${escapeHTML(it.name)}</td>
-                                <td class="p-2.5 whitespace-nowrap">${stockCell}</td>
-                                ${costCell}
+                                <td class="p-2.5 font-mono text-rose-500 whitespace-nowrap">${escapeHTML(it.id)}</td>
+                                <td class="p-2.5 font-medium text-slate-700">${escapeHTML(it.name)}</td>
+                                ${stockTd}${priceTd}${costTd}${fallbackTd}
                             </tr>`;
-                    }).join('');
-                    if (currentList.length > 100) {
-                        tableRowsHtml += `<tr><td colspan="${hasCost ? 6 : 5}" class="p-2 text-center text-xs text-slate-400 italic bg-slate-50">...และอีก ${(currentList.length - 100).toLocaleString()} รายการ (จะได้รับการอัปเดตทั้งหมด)</td></tr>`;
                     }
-                }
-            } else if (activeTab === 'unchanged') {
-                currentList = matchedUnchanged;
-                if (currentList.length === 0) {
-                    tableRowsHtml = `<tr><td colspan="${hasCost ? 6 : 5}" class="py-8 text-center text-slate-400">ไม่มีรายการที่ยอดตรงกัน</td></tr>`;
-                } else {
-                    tableRowsHtml = currentList.slice(0, 100).map(it => `
+
+                    // Tab update & unchanged
+                    let stockTd = '';
+                    if (showStockCol) {
+                        if (it.hasOnHand) {
+                            const diffBadge = it.stockDiff > 0
+                                ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">+${it.stockDiff.toLocaleString()}</span>`
+                                : (it.stockDiff < 0
+                                    ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">${it.stockDiff.toLocaleString()}</span>`
+                                    : (it.isBranchStockChanged
+                                        ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">อัปเดตแยกสาขา</span>`
+                                        : `<span class="text-[10px] text-slate-400 font-mono">ตรงกัน</span>`));
+                            stockTd = `
+                                <td class="p-2.5 text-right whitespace-nowrap align-top">
+                                    <div>
+                                        <span class="font-mono text-slate-400 text-[11px]">${it.currentStock.toLocaleString()}</span>
+                                        <i class="fa-solid fa-arrow-right text-[9px] text-slate-300 mx-1"></i>
+                                        <span class="font-mono font-bold text-blue-600">${it.newStock.toLocaleString()}</span>
+                                        <span class="ml-1">${diffBadge}</span>
+                                    </div>
+                                    ${buildErpBranchPillsHtml(it.branchStocks, it.totalReserved, it.totalIncoming)}
+                                </td>`;
+                        } else {
+                            stockTd = `<td class="p-2.5 text-right text-slate-400 italic">-</td>`;
+                        }
+                    }
+
+                    let priceTd = '';
+                    if (showDirectPriceCol) {
+                        priceTd = `
+                            <td class="p-2.5 text-right align-top space-y-0.5">
+                                ${buildErpDirectPriceRowHtml('กลาง', 'text-blue-600', it.currentPriceA, it.erpPriceA, it.newPriceA, it.isPriceAChanged)}
+                                ${buildErpDirectPriceRowHtml('ตัวแทน', 'text-emerald-600', it.currentPriceB, it.erpPriceB, it.newPriceB, it.isPriceBChanged)}
+                                ${buildErpDirectPriceRowHtml('ในเครือ', 'text-orange-600', it.currentPriceC, it.erpPriceC, it.newPriceC, it.isPriceCChanged)}
+                            </td>`;
+                    }
+
+                    let costTd = '';
+                    if (showLegacyCostCol) {
+                        if (it.hasCost) {
+                            const cDiffBadge = it.costDiff > 0
+                                ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">+${formatErpMoney(it.costDiff)}</span>`
+                                : (it.costDiff < 0
+                                    ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">${formatErpMoney(it.costDiff)}</span>`
+                                    : `<span class="text-[10px] text-slate-400 font-mono">ตรงกัน</span>`);
+                            costTd = `
+                                <td class="p-2.5 text-right whitespace-nowrap">
+                                    <div>
+                                        <span class="font-mono text-slate-400 text-[11px]">${formatErpMoney(it.currentCost)}</span>
+                                        <i class="fa-solid fa-arrow-right text-[9px] text-slate-300 mx-1"></i>
+                                        <span class="font-mono font-bold text-emerald-600">${formatErpMoney(it.newCost)}</span>
+                                    </div>
+                                    <div class="mt-0.5">${cDiffBadge}</div>
+                                </td>
+                                <td class="p-2.5 text-right font-mono text-[10px] text-slate-500 whitespace-nowrap">
+                                    <div>A (2.1x): <b class="text-indigo-600">${formatErpMoney(it.newPriceA)}</b></div>
+                                    <div>B (1.7x): <span class="text-slate-600">${formatErpMoney(it.newPriceB)}</span></div>
+                                    <div>C (1.3x): <span class="text-slate-600">${formatErpMoney(it.newPriceC)}</span></div>
+                                </td>`;
+                        } else {
+                            costTd = `<td class="p-2.5 text-right text-slate-400 italic">-</td><td class="p-2.5 text-right text-slate-400 italic">-</td>`;
+                        }
+                    }
+
+                    const fallbackTd = (!showStockCol && !showDirectPriceCol && !showLegacyCostCol)
+                        ? `<td class="p-2.5 text-center text-slate-400 text-[11px]">ไม่ได้เลือกฟิลด์อัปเดต</td>` : '';
+
+                    return `
                         <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
-                            <td class="p-2.5 font-mono text-slate-500">${escapeHTML(it.id)}</td>
-                            <td class="p-2.5 font-medium text-slate-800">${escapeHTML(it.name)}</td>
-                            <td class="p-2.5 text-right font-mono text-slate-600">${it.currentStock.toLocaleString()}</td>
-                            ${hasCost ? `
-                                <td class="p-2.5 text-right font-mono text-slate-600">฿${it.currentCost.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
-                                <td class="p-2.5 text-center"><span class="text-xs text-slate-400 font-mono">ตรงกัน (0)</span></td>` : `
-                                <td class="p-2.5 text-right font-mono text-slate-600">${it.newStock.toLocaleString()}</td>
-                                <td class="p-2.5 text-center"><span class="text-xs text-slate-400 font-mono">ตรงกัน (0)</span></td>`}
-                        </tr>`).join('');
-                    if (currentList.length > 100) {
-                        tableRowsHtml += `<tr><td colspan="${hasCost ? 6 : 5}" class="p-2 text-center text-xs text-slate-400 italic bg-slate-50">...และอีก ${(currentList.length - 100).toLocaleString()} รายการ</td></tr>`;
-                    }
-                }
-            } else if (activeTab === 'notfound') {
-                currentList = notFoundInSystem;
-                if (currentList.length === 0) {
-                    tableRowsHtml = `<tr><td colspan="${hasCost ? 6 : 5}" class="py-8 text-center text-slate-400">ทุกรายการในไฟล์มีอยู่ในระบบครบถ้วน</td></tr>`;
-                } else {
-                    tableRowsHtml = currentList.slice(0, 100).map(it => `
-                        <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
-                            <td class="p-2.5 font-mono text-rose-500">${escapeHTML(it.id)}</td>
-                            <td class="p-2.5 font-medium text-slate-700">${escapeHTML(it.name)}</td>
-                            <td class="p-2.5 text-right font-mono font-bold text-slate-700">${it.erpQty !== null ? it.erpQty.toLocaleString() : '-'}</td>
-                            ${hasCost ? `
-                                <td class="p-2.5 text-right font-mono text-slate-700">${it.erpCost !== null ? ('฿' + it.erpCost.toLocaleString(undefined, {minimumFractionDigits: 2})) : '-'}</td>
-                                <td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">ไม่พบในระบบ</span></td>` : `
-                                <td class="p-2.5 text-right text-slate-400 italic">-</td>
-                                <td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">ไม่พบในระบบ</span></td>`}
-                        </tr>`).join('');
-                    if (currentList.length > 100) {
-                        tableRowsHtml += `<tr><td colspan="${hasCost ? 6 : 5}" class="p-2 text-center text-xs text-slate-400 italic bg-slate-50">...และอีก ${(currentList.length - 100).toLocaleString()} รายการ (ข้ามการอัปเดต)</td></tr>`;
-                    }
+                            <td class="p-2.5 font-mono text-slate-500 whitespace-nowrap align-top">${escapeHTML(it.id)}</td>
+                            <td class="p-2.5 font-medium text-slate-800 align-top">${escapeHTML(it.name)}</td>
+                            ${stockTd}${priceTd}${costTd}${fallbackTd}
+                        </tr>`;
+                }).join('');
+
+                if (currentList.length > displayLimit) {
+                    tableRowsHtml += `<tr><td colspan="${colCount}" class="p-2 text-center text-xs text-slate-400 italic bg-slate-50">...และอีก ${(currentList.length - displayLimit).toLocaleString()} รายการ${activeTab === 'update' ? ' (จะได้รับการอัปเดตทั้งหมด)' : ''}</td></tr>`;
                 }
             }
 
-            // แบนเนอร์แจ้งสถานะคอลัมน์ที่ตรวจพบ
-            let fileHintBanner = '';
-            if (hasOnHand && hasCost) {
-                fileHintBanner = `
-                    <div class="bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
-                        <i class="fa-solid fa-circle-check text-emerald-600 text-sm"></i>
-                        <span>ตรวจพบทั้งคอลัมน์ <b>ยอดคงเหลือ (Qty On Hand)</b> และ <b>ราคาต้นทุน (Cost)</b>: ระบบจะอัปเดตทั้งสต็อกและคำนวณราคาขาย A/B/C ใหม่ให้อัตโนมัติ</span>
-                    </div>`;
-            } else if (hasOnHand && !hasCost) {
-                fileHintBanner = `
-                    <div class="bg-blue-50 border border-blue-200 p-2.5 rounded-xl text-xs text-blue-800 flex items-start gap-2">
-                        <i class="fa-solid fa-circle-info text-blue-600 text-sm mt-0.5"></i>
-                        <div>
-                            <b>ตรวจพบคอลัมน์ยอดคงเหลือ (Qty On Hand):</b> ระบบจะอัปเดตสต็อกคงเหลือในระบบ<br>
-                            <span class="text-[11px] text-blue-600">💡 หากต้องการอัปเดต <b>ราคาต้นทุน</b> ด้วย ท่านสามารถเพิ่มคอลัมน์ <b>"Cost"</b> หรือ <b>"ราคาต้นทุน"</b> ลงในไฟล์นี้ได้</span>
+            // ส่วนเลือกชีตสาขา (แสดงเมื่อมีหลายชีต หรือแสดงชื่อชีตเดี่ยว)
+            let sheetSelectorHtml = '';
+            if (parsedSheets.length > 1) {
+                const sheetBtns = parsedSheets.map(sh => {
+                    const checked = selectedSheets.includes(sh.name);
+                    return `
+                        <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border cursor-pointer transition text-xs select-none ${checked ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-bold shadow-xs' : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'}">
+                            <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleErpPreviewSheet('${escapeForJS(sh.name)}', this.checked)" class="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500">
+                            <span>${escapeHTML(sh.name)}</span>
+                            <span class="text-[10px] px-1.5 py-0.5 rounded-full ${checked ? 'bg-emerald-200/70 text-emerald-800' : 'bg-slate-100 text-slate-500'}">${sh.uniqueCount.toLocaleString()}</span>
+                        </label>`;
+                }).join('');
+
+                sheetSelectorHtml = `
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                                <i class="fa-solid fa-warehouse text-emerald-600"></i> เลือกชีตสาขาที่ต้องการนำเข้า (${selectedSheets.length}/${parsedSheets.length} สาขา)
+                            </span>
+                            <span class="text-[10px] text-slate-500">ยึดยอด <b>"คงเหลือ"</b> เป็นสต็อกหลัก และบันทึกยอดแยกแต่ละสาขาให้ด้วย</span>
                         </div>
-                    </div>`;
-            } else if (!hasOnHand && hasCost) {
-                fileHintBanner = `
-                    <div class="bg-amber-50 border border-amber-200 p-2.5 rounded-xl text-xs text-amber-800 flex items-center gap-2">
-                        <i class="fa-solid fa-tags text-amber-600 text-sm"></i>
-                        <span>ตรวจพบคอลัมน์ <b>ราคาต้นทุน (Cost)</b>: ระบบจะอัปเดตราคาต้นทุนและคำนวณราคาขายระดับ A/B/C ให้อัตโนมัติ (ไม่กระทบยอดสต็อก)</span>
+                        <div class="flex flex-wrap gap-2">${sheetBtns}</div>
                     </div>`;
             }
 
-            // หัวตาราง
-            let tableHeaders = '';
-            if (hasCost) {
-                tableHeaders = `
-                    <tr>
-                        <th class="p-2.5">รหัสสินค้า</th>
-                        <th class="p-2.5">ชื่อสินค้า</th>
-                        <th class="p-2.5 text-right">${hasOnHand ? 'สต็อก (เดิม ➔ ใหม่)' : 'สต็อกคงเหลือ'}</th>
-                        <th class="p-2.5 text-right">ต้นทุน (เดิม ➔ ERP)</th>
-                        <th class="p-2.5 text-right">ราคาขายใหม่ (A / B / C)</th>
-                    </tr>`;
-            } else {
-                tableHeaders = `
-                    <tr>
-                        <th class="p-2.5">รหัสสินค้า</th>
-                        <th class="p-2.5">ชื่อสินค้า</th>
-                        <th class="p-2.5 text-right">สต็อกเดิม</th>
-                        <th class="p-2.5 text-right">สต็อก ERP</th>
-                        <th class="p-2.5 text-center">ผลต่าง</th>
-                    </tr>`;
+            // ตัวเลือกฟิลด์ที่จะอัปเดต
+            const optionItems = [];
+            if (hasOnHand) {
+                optionItems.push(`
+                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer text-[11px] select-none ${updateStock ? 'bg-blue-50 border-blue-200 text-blue-800 font-semibold' : 'bg-white border-slate-200 text-slate-500'}">
+                        <input type="checkbox" ${updateStock ? 'checked' : ''} onchange="toggleErpPreviewOption('updateStock', this.checked)" class="w-3.5 h-3.5 rounded text-blue-600">
+                        <span>อัปเดตสต็อก (คงเหลือ${hasBranchData ? ' + แยกสาขา' : ''})</span>
+                    </label>`);
+            }
+            if (hasDirectPrices) {
+                optionItems.push(`
+                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer text-[11px] select-none ${updatePrices ? 'bg-indigo-50 border-indigo-200 text-indigo-800 font-semibold' : 'bg-white border-slate-200 text-slate-500'}">
+                        <input type="checkbox" ${updatePrices ? 'checked' : ''} onchange="toggleErpPreviewOption('updatePrices', this.checked)" class="w-3.5 h-3.5 rounded text-indigo-600">
+                        <span>อัปเดตราคาขาย (ราคากลาง / ตัวแทน / ในเครือ)</span>
+                    </label>`);
+            } else if (hasCost) {
+                optionItems.push(`
+                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer text-[11px] select-none ${updateCost ? 'bg-amber-50 border-amber-200 text-amber-800 font-semibold' : 'bg-white border-slate-200 text-slate-500'}">
+                        <input type="checkbox" ${updateCost ? 'checked' : ''} onchange="toggleErpPreviewOption('updateCost', this.checked)" class="w-3.5 h-3.5 rounded text-amber-600">
+                        <span>อัปเดตต้นทุน (คำนวณ A/B/C อัตโนมัติ)</span>
+                    </label>`);
             }
 
-            const modalHtml = `
-                <div class="space-y-3.5 text-left">
-                    <div class="flex items-center justify-between pb-2 border-b border-slate-100 text-xs">
-                        <span class="text-slate-500 flex items-center gap-1.5"><i class="fa-solid fa-file-excel text-emerald-600"></i> ไฟล์: <b class="text-slate-700">${escapeHTML(fileName)}</b></span>
-                        <span class="text-slate-400 font-mono">รวมในไฟล์ ${totalErpItems.toLocaleString()} รายการ</span>
+            const optionsBarHtml = optionItems.length > 0 ? `
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200/80 px-3 py-2 rounded-xl">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-[11px] font-bold text-emerald-800"><i class="fa-solid fa-sliders mr-1"></i>ข้อมูลที่จะอัปเดต:</span>
+                        ${optionItems.join('')}
+                    </div>
+                    ${hasDirectPrices ? `<span class="text-[10px] text-emerald-700">* ช่องราคาที่ว่างใน ERP จะคงราคาเดิมไว้</span>` : ''}
+                </div>` : '';
+
+            return `
+                <div class="space-y-3 text-left">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 text-xs">
+                        <span class="text-slate-500 flex items-center gap-1.5">
+                            <i class="fa-solid fa-file-excel text-emerald-600"></i> ไฟล์: <b class="text-slate-700">${escapeHTML(fileName)}</b>
+                            ${erpTimestamp ? `<span class="ml-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium"><i class="fa-regular fa-clock mr-1"></i>${escapeHTML(erpTimestamp)}</span>` : ''}
+                        </span>
+                        <span class="text-slate-500 font-mono text-[11px]">รหัสไม่ซ้ำรวม <b>${totalErpItems.toLocaleString()}</b> รายการ</span>
                     </div>
 
-                    ${fileHintBanner}
+                    ${sheetSelectorHtml}
+                    ${optionsBarHtml}
 
                     <!-- Metric Cards -->
                     <div class="grid grid-cols-3 gap-2 text-center">
                         <button type="button" onclick="setErpPreviewTab('update')" class="p-2.5 rounded-xl border transition-all ${activeTab === 'update' ? 'bg-blue-50 border-blue-300 ring-2 ring-blue-500/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}">
                             <div class="text-[11px] font-semibold text-slate-500">ต้องปรับปรุง</div>
                             <div class="text-lg font-extrabold text-blue-600 mt-0.5">${matchedToUpdate.length.toLocaleString()}</div>
-                            <div class="text-[10px] text-slate-400">รายการที่ยอดเปลี่ยน</div>
+                            <div class="text-[10px] text-slate-400">สต็อก/ราคา/สาขาเปลี่ยน</div>
                         </button>
                         <button type="button" onclick="setErpPreviewTab('unchanged')" class="p-2.5 rounded-xl border transition-all ${activeTab === 'unchanged' ? 'bg-emerald-50 border-emerald-300 ring-2 ring-emerald-500/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}">
-                            <div class="text-[11px] font-semibold text-slate-500">ยอดตรงอยู่แล้ว</div>
+                            <div class="text-[11px] font-semibold text-slate-500">ข้อมูลตรงอยู่แล้ว</div>
                             <div class="text-lg font-extrabold text-emerald-600 mt-0.5">${matchedUnchanged.length.toLocaleString()}</div>
                             <div class="text-[10px] text-slate-400">ไม่ต้องปรับ</div>
                         </button>
@@ -1969,6 +2475,12 @@
                         </button>
                     </div>
 
+                    <!-- Search Bar inside Preview -->
+                    <div class="relative">
+                        <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                        <input id="erpPreviewSearchInput" type="text" value="${escapeHTML(searchQuery)}" oninput="onErpPreviewSearchInput(this.value)" placeholder="ค้นหารหัสสินค้า หรือชื่ออะไหล่ในตารางพรีวิว..." class="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-400">
+                    </div>
+
                     <!-- Preview Table Container -->
                     <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm bg-white">
                         <div class="max-h-64 overflow-y-auto">
@@ -1976,7 +2488,7 @@
                                 <thead class="sticky top-0 bg-slate-100 text-[11px] font-bold text-slate-600 uppercase border-b border-slate-200 z-10">
                                     ${tableHeaders}
                                 </thead>
-                                <tbody class="divide-y divide-slate-100">
+                                <tbody id="erpPreviewTableBody" class="divide-y divide-slate-100">
                                     ${tableRowsHtml}
                                 </tbody>
                             </table>
@@ -1987,19 +2499,59 @@
                         <div class="bg-amber-50 border border-amber-200 p-2.5 rounded-xl text-[11px] text-amber-800 flex items-start gap-2">
                             <i class="fa-solid fa-triangle-exclamation text-amber-600 text-sm mt-0.5"></i>
                             <div>
-                                <b>คำยืนยัน:</b> การกดยืนยันจะปรับปรุงข้อมูลของอะไหล่จำนวน <b>${matchedToUpdate.length.toLocaleString()} รายการ</b> ในระบบทันที พร้อมบันทึกประวัติการปรับปรุงสต็อก (Restock Transaction)
+                                <b>คำยืนยัน:</b> การกดยืนยันจะปรับปรุงข้อมูลอะไหล่จำนวน <b>${matchedToUpdate.length.toLocaleString()} รายการ</b> ลงระบบทันที พร้อมบันทึกประวัติการปรับปรุงสต็อก
                             </div>
                         </div>` : ''}
                 </div>`;
+        }
+
+        function refreshErpPreviewModalBody(keepSearchFocus = false) {
+            const container = document.getElementById('erpPreviewModalRoot');
+            if (!container) {
+                renderErpStockPreviewModal(true);
+                return;
+            }
+            const prevSelectionStart = keepSearchFocus && document.activeElement && document.activeElement.id === 'erpPreviewSearchInput'
+                ? document.activeElement.selectionStart : null;
+
+            container.innerHTML = buildErpPreviewModalInnerHtml();
+
+            const confirmBtn = Swal.getConfirmButton();
+            if (confirmBtn) {
+                const count = erpPreviewState.matchedToUpdate.length;
+                confirmBtn.innerHTML = count > 0
+                    ? `<i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> ยืนยันอัปเดตข้อมูล (${count.toLocaleString()} รายการ)`
+                    : 'ปิดหน้าต่าง';
+                confirmBtn.style.backgroundColor = count > 0 ? '#059669' : '#6b7280';
+            }
+
+            if (keepSearchFocus) {
+                const inp = document.getElementById('erpPreviewSearchInput');
+                if (inp) {
+                    inp.focus();
+                    const pos = prevSelectionStart !== null ? prevSelectionStart : inp.value.length;
+                    try { inp.setSelectionRange(pos, pos); } catch (e) {}
+                }
+            }
+        }
+
+        function renderErpStockPreviewModal(openFresh = true) {
+            if (!openFresh && document.getElementById('erpPreviewModalRoot')) {
+                refreshErpPreviewModalBody();
+                return;
+            }
+
+            const count = erpPreviewState.matchedToUpdate.length;
+            const modalWidth = (erpPreviewState.hasDirectPrices || erpPreviewState.hasCost || erpPreviewState.hasBranchData) ? '960px' : '780px';
 
             Swal.fire({
                 title: '<i class="fa-solid fa-file-circle-check text-emerald-600 mr-2"></i>ตรวจสอบข้อมูลจาก ERP',
-                html: modalHtml,
-                width: hasCost ? '860px' : '780px',
+                html: `<div id="erpPreviewModalRoot">${buildErpPreviewModalInnerHtml()}</div>`,
+                width: modalWidth,
                 showCancelButton: true,
-                confirmButtonText: matchedToUpdate.length > 0 ? `<i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> ยืนยันอัปเดตข้อมูล (${matchedToUpdate.length.toLocaleString()} รายการ)` : 'ปิดหน้าต่าง',
+                confirmButtonText: count > 0 ? `<i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> ยืนยันอัปเดตข้อมูล (${count.toLocaleString()} รายการ)` : 'ปิดหน้าต่าง',
                 cancelButtonText: 'ยกเลิก',
-                confirmButtonColor: matchedToUpdate.length > 0 ? '#059669' : '#6b7280',
+                confirmButtonColor: count > 0 ? '#059669' : '#6b7280',
                 cancelButtonColor: '#94a3b8',
                 showConfirmButton: true,
                 reverseButtons: true,
@@ -2010,8 +2562,8 @@
                 }
             }).then(async (result) => {
                 if (result.isConfirmed) {
-                    if (matchedToUpdate.length > 0) {
-                        await executeSyncErpStock(matchedToUpdate);
+                    if (erpPreviewState.matchedToUpdate.length > 0) {
+                        await executeSyncErpStock(erpPreviewState.matchedToUpdate);
                     }
                 }
             });
@@ -2021,40 +2573,77 @@
         async function executeSyncErpStock(itemsToUpdate) {
             if (!itemsToUpdate || itemsToUpdate.length === 0) return;
 
-            showLoading(`กำลังบันทึกการปรับปรุงข้อมูล ${itemsToUpdate.length} รายการ...`);
+            showLoading(`กำลังบันทึกการปรับปรุงข้อมูล ${itemsToUpdate.length.toLocaleString()} รายการ...`);
             try {
                 const operator = (isLoggedIn && currentUser && currentUser.fullName) ? currentUser.fullName : 'สโตร์ (ERP Sync)';
                 const nowTimestamp = Date.now();
-                const allProducts = (typeof db !== 'undefined' && db.products) ? db.products : [];
+                const erpSnapshotLabel = erpPreviewState.erpTimestamp || new Date().toLocaleString('th-TH');
+                const selectedSheets = Array.isArray(erpPreviewState.selectedSheets) ? erpPreviewState.selectedSheets : [];
+                const allProducts = (typeof db !== 'undefined' && Array.isArray(db.products)) ? db.products : [];
+
+                const indexMap = new Map();
+                allProducts.forEach((p, idx) => {
+                    if (p && p.id !== undefined && p.id !== null) {
+                        indexMap.set(String(p.id).trim(), idx);
+                    }
+                });
 
                 // 1. อัปเดตลง memory db และเตรียมคำสั่งอัปเดต Firebase โดยตรงทันที
                 const fbUpdates = {};
                 let directCostUpdatedCount = 0;
+                let directPriceUpdatedCount = 0;
                 let directStockChangedCount = 0;
+                let directBranchUpdatedCount = 0;
 
                 itemsToUpdate.forEach(it => {
-                    const pIdx = allProducts.findIndex(p => p && String(p.id).trim() === String(it.id).trim());
-                    if (pIdx > -1) {
-                        const prod = allProducts[pIdx];
+                    const pIdx = indexMap.get(String(it.id).trim());
+                    if (pIdx === undefined || pIdx < 0) return;
+                    const prod = allProducts[pIdx];
 
-                        if (it.hasCost && it.newCost !== null && !isNaN(it.newCost)) {
-                            prod.cost = it.newCost;
+                    if (it.hasDirectPrices) {
+                        let anyPUpdated = false;
+                        if (it.erpPriceA !== null && it.erpPriceA !== undefined && !isNaN(it.erpPriceA)) {
                             prod.price_a = it.newPriceA;
-                            prod.price_b = it.newPriceB;
-                            prod.price_c = it.newPriceC;
-                            fbUpdates[`appData/products/${pIdx}/cost`] = it.newCost;
                             fbUpdates[`appData/products/${pIdx}/price_a`] = it.newPriceA;
-                            fbUpdates[`appData/products/${pIdx}/price_b`] = it.newPriceB;
-                            fbUpdates[`appData/products/${pIdx}/price_c`] = it.newPriceC;
-                            directCostUpdatedCount++;
+                            if (it.isPriceAChanged) anyPUpdated = true;
                         }
+                        if (it.erpPriceB !== null && it.erpPriceB !== undefined && !isNaN(it.erpPriceB)) {
+                            prod.price_b = it.newPriceB;
+                            fbUpdates[`appData/products/${pIdx}/price_b`] = it.newPriceB;
+                            if (it.isPriceBChanged) anyPUpdated = true;
+                        }
+                        if (it.erpPriceC !== null && it.erpPriceC !== undefined && !isNaN(it.erpPriceC)) {
+                            prod.price_c = it.newPriceC;
+                            fbUpdates[`appData/products/${pIdx}/price_c`] = it.newPriceC;
+                            if (it.isPriceCChanged) anyPUpdated = true;
+                        }
+                        if (anyPUpdated) directPriceUpdatedCount++;
+                    } else if (it.hasCost && it.newCost !== null && !isNaN(it.newCost)) {
+                        prod.cost = it.newCost;
+                        prod.price_a = it.newPriceA;
+                        prod.price_b = it.newPriceB;
+                        prod.price_c = it.newPriceC;
+                        fbUpdates[`appData/products/${pIdx}/cost`] = it.newCost;
+                        fbUpdates[`appData/products/${pIdx}/price_a`] = it.newPriceA;
+                        fbUpdates[`appData/products/${pIdx}/price_b`] = it.newPriceB;
+                        fbUpdates[`appData/products/${pIdx}/price_c`] = it.newPriceC;
+                        directCostUpdatedCount++;
+                    }
 
-                        if (it.hasOnHand && it.newStock !== null && !isNaN(it.newStock)) {
-                            prod.stock_qty = it.newStock;
-                            fbUpdates[`appData/products/${pIdx}/stock_qty`] = it.newStock;
-                            if (it.stockDiff !== 0) directStockChangedCount++;
+                    if (it.hasOnHand && it.newStock !== null && !isNaN(it.newStock)) {
+                        prod.stock_qty = it.newStock;
+                        fbUpdates[`appData/products/${pIdx}/stock_qty`] = it.newStock;
+                        if (it.isStockChanged) directStockChangedCount++;
+
+                        if (Array.isArray(it.branchStocks) && it.branchStocks.length > 0) {
+                            prod.branch_stocks = it.branchStocks;
+                            fbUpdates[`appData/products/${pIdx}/branch_stocks`] = it.branchStocks;
+                            directBranchUpdatedCount++;
                         }
                     }
+
+                    prod.erp_updated_at = erpSnapshotLabel;
+                    fbUpdates[`appData/products/${pIdx}/erp_updated_at`] = erpSnapshotLabel;
                 });
 
                 fbUpdates['appData/lastUpdated'] = nowTimestamp;
@@ -2081,21 +2670,30 @@
                 // รีเฟรชหน้าจอทันที ไม่ต้องรอนาน
                 if (typeof renderCatalog === 'function') renderCatalog();
                 if (typeof renderRestockTable === 'function') renderRestockTable();
+                if (typeof renderManageProductsTable === 'function') renderManageProductsTable();
                 if (typeof updateAllViews === 'function') updateAllViews();
 
                 // 2. ส่งไปยัง Google Apps Script เพื่อบันทึกลง Google Sheets และ Transactions
                 let resData = null;
                 try {
+                    const branchSummary = selectedSheets.length > 0 ? ` [${selectedSheets.map(getErpShortBranchName).join('+')}]` : '';
                     const payload = {
                         requester: operator,
                         department: 'สโตร์ (อัปเดต ERP)',
-                        note: `อัปเดตสต็อก/ต้นทุนจากไฟล์ ERP (${itemsToUpdate.length} รายการ)`,
+                        erpTimestamp: erpSnapshotLabel,
+                        selectedSheets: selectedSheets,
+                        note: `อัปเดตข้อมูลจากไฟล์ ERP${branchSummary} (${itemsToUpdate.length} รายการ)${erpPreviewState.erpTimestamp ? ' ณ ' + erpPreviewState.erpTimestamp : ''}`,
                         items: itemsToUpdate.map(it => ({
                             id: it.id,
                             hasOnHand: it.hasOnHand,
                             newQty: it.hasOnHand ? it.newStock : null,
                             currentStock: it.currentStock,
                             diff: it.hasOnHand ? it.stockDiff : 0,
+                            branchStocks: (it.hasOnHand && Array.isArray(it.branchStocks) && it.branchStocks.length > 0) ? it.branchStocks : null,
+                            hasDirectPrices: !!it.hasDirectPrices,
+                            newPriceA: (it.hasDirectPrices && it.erpPriceA !== null) ? it.newPriceA : null,
+                            newPriceB: (it.hasDirectPrices && it.erpPriceB !== null) ? it.newPriceB : null,
+                            newPriceC: (it.hasDirectPrices && it.erpPriceC !== null) ? it.newPriceC : null,
                             hasCost: it.hasCost,
                             newCost: it.hasCost ? it.newCost : null,
                             currentCost: it.currentCost,
@@ -2105,6 +2703,7 @@
 
                     const res = await fetch(API_URL, {
                         method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                         body: JSON.stringify({ action: 'syncErpStock', payload: payload })
                     });
                     resData = await res.json();
@@ -2114,22 +2713,33 @@
 
                 hideLoading();
 
-                const costCount = (resData && resData.data && resData.data.costUpdatedCount !== undefined) 
+                const costCount = (resData && resData.data && resData.data.costUpdatedCount !== undefined)
                     ? resData.data.costUpdatedCount : directCostUpdatedCount;
-                const stockCount = (resData && resData.data && resData.data.stockChangedCount !== undefined) 
+                const priceCount = (resData && resData.data && resData.data.priceUpdatedCount !== undefined)
+                    ? resData.data.priceUpdatedCount : directPriceUpdatedCount;
+                const stockCount = (resData && resData.data && resData.data.stockChangedCount !== undefined)
                     ? resData.data.stockChangedCount : directStockChangedCount;
-                const txId = (resData && resData.data && resData.data.transaction_id) 
+                const txId = (resData && resData.data && resData.data.transaction_id)
                     ? resData.data.transaction_id : null;
 
                 let detailsList = `<li>ปรับปรุงรายการอะไหล่รวม: <b class="text-emerald-600">${itemsToUpdate.length.toLocaleString()} รายการ</b></li>`;
+                if (selectedSheets.length > 0) {
+                    detailsList += `<li>สาขาที่นำเข้า: <b class="text-slate-700">${escapeHTML(selectedSheets.join(', '))}</b></li>`;
+                }
                 if (stockCount > 0) {
-                    detailsList += `<li>รายการที่สต็อกเปลี่ยน: <b class="text-blue-600">${stockCount.toLocaleString()} รายการ</b></li>`;
+                    detailsList += `<li>รายการที่สต็อกคงเหลือเปลี่ยน: <b class="text-blue-600">${stockCount.toLocaleString()} รายการ</b></li>`;
+                }
+                if (directBranchUpdatedCount > 0) {
+                    detailsList += `<li>บันทึกยอดแยกสาขาแล้ว: <b class="text-teal-600">${directBranchUpdatedCount.toLocaleString()} รายการ</b></li>`;
+                }
+                if (priceCount > 0) {
+                    detailsList += `<li>รายการที่อัปเดตราคาขาย (กลาง/ตัวแทน/ในเครือ): <b class="text-indigo-600">${priceCount.toLocaleString()} รายการ</b></li>`;
                 }
                 if (costCount > 0) {
                     detailsList += `<li>รายการที่อัปเดตราคาต้นทุนและคำนวณราคาขายใหม่: <b class="text-amber-600">${costCount.toLocaleString()} รายการ</b></li>`;
                 }
                 if (txId) {
-                    detailsList += `<li>บันทึกประวัติ Transaction: <span class="font-mono font-bold text-slate-700">${txId}</span></li>`;
+                    detailsList += `<li>บันทึกประวัติ Transaction: <span class="font-mono font-bold text-slate-700">${escapeHTML(txId)}</span></li>`;
                 }
 
                 await Swal.fire({
@@ -2137,7 +2747,7 @@
                     title: 'อัปเดตข้อมูลสำเร็จ!',
                     html: `
                         <div class="text-left text-xs space-y-2 text-slate-600">
-                            <p class="font-bold text-slate-800 text-sm">ระบบได้ปรับปรุงยอดและคำนวณราคาขายเรียบร้อยแล้ว</p>
+                            <p class="font-bold text-slate-800 text-sm">ระบบได้ปรับปรุงข้อมูลสต็อกและราคาจาก ERP เรียบร้อยแล้ว</p>
                             <ul class="list-disc pl-5 space-y-1">
                                 ${detailsList}
                             </ul>
@@ -2152,6 +2762,7 @@
 
                 if (typeof renderCatalog === 'function') renderCatalog();
                 if (typeof renderRestockTable === 'function') renderRestockTable();
+                if (typeof renderManageProductsTable === 'function') renderManageProductsTable();
                 if (typeof updateAllViews === 'function') updateAllViews();
             } catch (err) {
                 hideLoading();
