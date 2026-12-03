@@ -161,10 +161,10 @@
                 return;
             }
             
-            // เรียงรายการที่มีของมาแสดงก่อน (stock_qty > 0)
+            // เรียงรายการที่มีของในคลังเขาย้อยมาแสดงก่อน
             filtered.sort((a, b) => {
-                const stockA = a.stock_qty > 0 ? 1 : 0;
-                const stockB = b.stock_qty > 0 ? 1 : 0;
+                const stockA = (typeof getKhaoYoiStockQty === 'function' ? getKhaoYoiStockQty(a) : (parseFloat(a.stock_qty) || 0)) > 0 ? 1 : 0;
+                const stockB = (typeof getKhaoYoiStockQty === 'function' ? getKhaoYoiStockQty(b) : (parseFloat(b.stock_qty) || 0)) > 0 ? 1 : 0;
                 if (stockA !== stockB) {
                     return stockB - stockA; // มีสต็อกขึ้นก่อน
                 }
@@ -176,11 +176,11 @@
                 const costVal = parseFloat(String(p.cost).replace(/,/g, '')) || 0;
                 const pA = fNumber(p.price_a, costVal * 2.1);
                 
-                // เช็คยอดสต็อกและจัดแต่งหน้าตา
+                // เช็คยอดสต็อกจากสาขาเขาย้อยเพชรบุรีสำหรับหน้าเบิก (POS)
                 let cardClass = "";
                 let imageOverlayHtml = "";
                 let stockStatusHtml = "";
-                const stockNum = parseFloat(p.stock_qty) || 0;
+                const stockNum = typeof getKhaoYoiStockQty === 'function' ? getKhaoYoiStockQty(p) : (parseFloat(p.stock_qty) || 0);
                 const isCancelled = p.note && (p.note.trim() === 'ยกเลิกใช้' || p.note.includes('ยกเลิกใช้'));
                 
                 if (isCancelled) {
@@ -195,16 +195,16 @@
                     stockStatusHtml = `<span class="text-[10px] font-bold text-red-600 bg-red-50 border border-red-150 px-2 py-0.5 rounded-md">ระงับใช้</span>`;
                 } else if (stockNum < 0) {
                     cardClass = "bg-rose-50/20 border-rose-300 hover:border-rose-400 shadow-sm hover:-translate-y-0.5 cursor-pointer";
-                    stockStatusHtml = `<span class="text-[10px] font-extrabold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">ติดลบ: ${stockNum}</span>`;
+                    stockStatusHtml = `<span class="text-[10px] font-extrabold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">เขาย้อย: ${stockNum}</span>`;
                 } else if (stockNum === 0) {
                     cardClass = "bg-white border-dashed border-amber-300 hover:border-amber-500 shadow-sm hover:-translate-y-0.5 cursor-pointer";
-                    stockStatusHtml = `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">คลัง: 0 (เบิกได้)</span>`;
+                    stockStatusHtml = `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">เขาย้อย: 0 (เบิกได้)</span>`;
                 } else {
                     cardClass = "bg-white border-gray-200 hover:border-amber-400 shadow-sm hover:-translate-y-0.5 cursor-pointer";
                     if (stockNum <= 5) {
-                        stockStatusHtml = `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-150 px-2 py-0.5 rounded-md">เหลือน้อย: ${stockNum}</span>`;
+                        stockStatusHtml = `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-150 px-2 py-0.5 rounded-md">เขาย้อย: ${stockNum}</span>`;
                     } else {
-                        stockStatusHtml = `<span class="text-[10px] font-bold text-green-600 bg-green-50 border border-green-150 px-2 py-0.5 rounded-md">คลัง: ${stockNum}</span>`;
+                        stockStatusHtml = `<span class="text-[10px] font-bold text-green-600 bg-green-50 border border-green-150 px-2 py-0.5 rounded-md">เขาย้อย: ${stockNum}</span>`;
                     }
                 }
                 
@@ -269,17 +269,17 @@
                 return;
             }
 
-            const currentStock = parseFloat(p.stock_qty) || 0;
+            const currentStock = typeof getKhaoYoiStockQty === 'function' ? getKhaoYoiStockQty(p) : (parseFloat(p.stock_qty) || 0);
             const existing = posCart.find(item => item.id == productId);
             const existingQty = existing ? existing.qty : 0;
 
             let stockDisplayHtml = '';
             if (currentStock < 0) {
-                stockDisplayHtml = `<span class="font-bold text-red-600">ติดลบ ${currentStock} ${p.unit || 'ชิ้น'} (เบิกเพิ่มยอดจะติดลบสะสม)</span>`;
+                stockDisplayHtml = `<span class="font-bold text-red-600">เขาย้อย: ติดลบ ${currentStock} ${p.unit || 'ชิ้น'} (เบิกเพิ่มยอดจะติดลบสะสม)</span>`;
             } else if (currentStock === 0) {
-                stockDisplayHtml = `<span class="font-bold text-amber-600">0 ${p.unit || 'ชิ้น'} (ไม่มีในคลัง ยอดจะติดลบ)</span>`;
+                stockDisplayHtml = `<span class="font-bold text-amber-600">เขาย้อย: 0 ${p.unit || 'ชิ้น'} (ไม่มีในคลัง ยอดจะติดลบ)</span>`;
             } else {
-                stockDisplayHtml = `<span class="font-bold text-green-600">${currentStock} ${p.unit || 'ชิ้น'}</span>`;
+                stockDisplayHtml = `<span class="font-bold text-green-600">เขาย้อย: ${currentStock} ${p.unit || 'ชิ้น'}</span>`;
             }
 
             Swal.fire({
@@ -366,7 +366,7 @@
                     name: p.name,
                     unit: p.unit || 'ชิ้น',
                     price: selectedPrice,
-                    maxStock: p.stock_qty,
+                    maxStock: typeof getKhaoYoiStockQty === 'function' ? getKhaoYoiStockQty(p) : p.stock_qty,
                     qty: qty
                 });
             }
@@ -2628,7 +2628,7 @@
                     const pricePreview = document.getElementById('swal_part_price_preview');
                     const subtotalPreview = document.getElementById('swal_part_subtotal_preview');
 
-                    const getStockQty = (p) => Number(p?.stock_qty ?? p?.stock ?? 0);
+                    const getStockQty = (p) => typeof getKhaoYoiStockQty === 'function' ? getKhaoYoiStockQty(p) : Number(p?.stock_qty ?? p?.stock ?? 0);
 
                     const updateSelectedSummaryAndPrice = () => {
                         const pid = hiddenPidInput.value;

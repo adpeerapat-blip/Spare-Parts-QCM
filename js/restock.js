@@ -1917,9 +1917,16 @@
                 }) : [];
 
                 if (prod) {
-                    const currentStock = roundErpNumber(parseFloat(prod.stock_qty) || 0);
-                    const itemHasStock = doStock && item.totalOnHand !== null;
-                    const newStock = itemHasStock ? item.totalOnHand : currentStock;
+                    // สต็อกหลักสำหรับหน้าเบิก (POS) ยึดยอดจาก "สาขาเขาย้อยเพชรบุรี" หากมีชีตเขาย้อยอยู่ในไฟล์
+                    const khaoYoiBranch = branchStocks.find(b => {
+                        const lbl = String((b && (b.name || b.shortName)) || '');
+                        return lbl.includes('เขาย้อย') || lbl.includes('เพชรบุรี');
+                    });
+                    const targetPrimaryStock = khaoYoiBranch ? khaoYoiBranch.onHand : item.totalOnHand;
+
+                    const currentStock = roundErpNumber(typeof getKhaoYoiStockQty === 'function' ? getKhaoYoiStockQty(prod) : (parseFloat(prod.stock_qty) || 0));
+                    const itemHasStock = doStock && targetPrimaryStock !== null;
+                    const newStock = itemHasStock ? targetPrimaryStock : currentStock;
                     const stockDiff = roundErpNumber(newStock - currentStock);
 
                     const oldBranchNorm = normalizeBranchStocksForCompare(prod.branch_stocks);
@@ -2048,6 +2055,69 @@
             erpPreviewState.notFoundInSystem = notFoundInSystem;
         }
 
+        // Dedicated ERP Sync Spinner Overlay (ไม่ชนกับแอนิเมชันปิดของ SweetAlert2 และอัปเดต % ได้แบบเรียลไทม์)
+        function showErpSyncSpinner(title = 'กำลังประมวลผลข้อมูล ERP...', subtitle = 'กรุณารอสักครู่ อย่าเพิ่งปิดหน้าต่างนี้', percent = null) {
+            let overlay = document.getElementById('erpSyncOverlay');
+            if (!overlay) {
+                overlay = document.createElement('div');
+                overlay.id = 'erpSyncOverlay';
+                overlay.className = 'fixed inset-0 z-[99999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4';
+                overlay.innerHTML = `
+                    <div class="bg-white rounded-3xl shadow-2xl border border-slate-100 max-w-sm w-full p-7 text-center">
+                        <div class="relative w-16 h-16 mx-auto mb-4 flex items-center justify-center">
+                            <div class="absolute inset-0 rounded-full border-4 border-emerald-100"></div>
+                            <div class="absolute inset-0 rounded-full border-4 border-emerald-600 border-t-transparent animate-spin"></div>
+                            <i class="fa-solid fa-file-excel text-emerald-600 text-xl"></i>
+                        </div>
+                        <h3 id="erpSyncSpinnerTitle" class="text-base font-extrabold text-slate-800 mb-1"></h3>
+                        <p id="erpSyncSpinnerSub" class="text-xs text-slate-500 leading-relaxed"></p>
+                        <div id="erpSyncProgressWrap" class="mt-4 hidden">
+                            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200/70">
+                                <div id="erpSyncProgressBar" class="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-200" style="width: 0%"></div>
+                            </div>
+                            <div class="flex items-center justify-between text-[11px] font-semibold text-slate-500 mt-1.5">
+                                <span id="erpSyncProgressStep">กำลังดำเนินการ...</span>
+                                <span id="erpSyncProgressPct" class="font-mono text-emerald-700">0%</span>
+                            </div>
+                        </div>
+                    </div>`;
+                document.body.appendChild(overlay);
+            }
+            overlay.classList.remove('hidden');
+            updateErpSyncSpinner(title, subtitle, percent);
+        }
+
+        function updateErpSyncSpinner(title, subtitle, percent = null, stepText = null) {
+            const titleEl = document.getElementById('erpSyncSpinnerTitle');
+            const subEl = document.getElementById('erpSyncSpinnerSub');
+            const wrapEl = document.getElementById('erpSyncProgressWrap');
+            const barEl = document.getElementById('erpSyncProgressBar');
+            const pctEl = document.getElementById('erpSyncProgressPct');
+            const stepEl = document.getElementById('erpSyncProgressStep');
+            if (titleEl && title !== undefined && title !== null) titleEl.textContent = title;
+            if (subEl && subtitle !== undefined && subtitle !== null) subEl.textContent = subtitle;
+            if (wrapEl) {
+                if (percent !== null && percent !== undefined && !isNaN(percent)) {
+                    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+                    wrapEl.classList.remove('hidden');
+                    if (barEl) barEl.style.width = clamped + '%';
+                    if (pctEl) pctEl.textContent = clamped + '%';
+                    if (stepEl && stepText) stepEl.textContent = stepText;
+                } else {
+                    wrapEl.classList.add('hidden');
+                }
+            }
+        }
+
+        function hideErpSyncSpinner() {
+            const overlay = document.getElementById('erpSyncOverlay');
+            if (overlay) overlay.classList.add('hidden');
+        }
+
+        function yieldToBrowserFrame(ms = 25) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
         window.triggerErpStockUpload = function() {
             if (!isLoggedIn || !currentUser) {
                 showToast('กรุณาเข้าสู่ระบบก่อนดำเนินการ', 'warning');
@@ -2067,16 +2137,26 @@
             if (!file) return;
             event.target.value = '';
 
-            showLoading('กำลังอ่านและวิเคราะห์ไฟล์ ERP...');
+            showErpSyncSpinner('กำลังอ่านไฟล์ ERP...', `ไฟล์: ${file.name}`, 15, 'กำลังโหลดไฟล์จากเครื่อง');
 
             const reader = new FileReader();
-            reader.onload = function(e) {
+            reader.onload = async function(e) {
                 try {
+                    updateErpSyncSpinner('กำลังวิเคราะห์ข้อมูล Excel...', `ไฟล์: ${file.name} (อาจใช้เวลาสักครู่สำหรับไฟล์ขนาดใหญ่)`, 35, 'กำลังแปลงตารางข้อมูล');
+                    await yieldToBrowserFrame(60);
+
                     const data = new Uint8Array(e.target.result);
-                    const workbook = XLSX.read(data, { type: 'array' });
+                    const workbook = XLSX.read(data, {
+                        type: 'array',
+                        dense: true,
+                        cellFormula: false,
+                        cellHTML: false,
+                        cellNF: false,
+                        cellStyles: false
+                    });
 
                     if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
-                        hideLoading();
+                        hideErpSyncSpinner();
                         Swal.fire({
                             icon: 'error',
                             title: 'ไฟล์ว่างเปล่า',
@@ -2086,10 +2166,13 @@
                         return;
                     }
 
+                    updateErpSyncSpinner('กำลังเปรียบเทียบข้อมูลกับระบบ...', `ตรวจพบ ${workbook.SheetNames.length} ชีต`, 70, 'กำลังจับคู่รหัสสินค้า');
+                    await yieldToBrowserFrame(40);
+
                     const { parsedSheets, globalTimestamp } = parseErpWorkbookSheets(workbook);
 
                     if (parsedSheets.length === 0) {
-                        hideLoading();
+                        hideErpSyncSpinner();
                         const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
                         const previewRows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' }).slice(0, 3);
                         const sampleHeaders = previewRows.flat().filter(Boolean).slice(0, 12).join(', ');
@@ -2132,10 +2215,12 @@
                         ? 'update'
                         : (erpPreviewState.matchedUnchanged.length > 0 ? 'unchanged' : 'notfound');
 
-                    hideLoading();
+                    updateErpSyncSpinner('วิเคราะห์เสร็จสิ้น!', 'กำลังเปิดหน้าต่างตรวจสอบข้อมูล...', 100, 'เสร็จสมบูรณ์');
+                    await yieldToBrowserFrame(30);
+                    hideErpSyncSpinner();
                     renderErpStockPreviewModal(true);
                 } catch (err) {
-                    hideLoading();
+                    hideErpSyncSpinner();
                     console.error(err);
                     Swal.fire({
                         icon: 'error',
@@ -2146,7 +2231,7 @@
                 }
             };
             reader.onerror = function() {
-                hideLoading();
+                hideErpSyncSpinner();
                 Swal.fire({
                     icon: 'error',
                     title: 'ไม่สามารถอ่านไฟล์ได้',
@@ -2405,7 +2490,7 @@
                             <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
                                 <i class="fa-solid fa-warehouse text-emerald-600"></i> เลือกชีตสาขาที่ต้องการนำเข้า (${selectedSheets.length}/${parsedSheets.length} สาขา)
                             </span>
-                            <span class="text-[10px] text-slate-500">ยึดยอด <b>"คงเหลือ"</b> เป็นสต็อกหลัก และบันทึกยอดแยกแต่ละสาขาให้ด้วย</span>
+                            <span class="text-[10px] text-slate-500">หน้าเบิก (POS) ยึดสต็อก <b>"เขาย้อย"</b> เป็นหลัก และแสดงแยกทั้ง 2 สาขาในแคตตาล็อก</span>
                         </div>
                         <div class="flex flex-wrap gap-2">${sheetBtns}</div>
                     </div>`;
@@ -2573,7 +2658,16 @@
         async function executeSyncErpStock(itemsToUpdate) {
             if (!itemsToUpdate || itemsToUpdate.length === 0) return;
 
-            showLoading(`กำลังบันทึกการปรับปรุงข้อมูล ${itemsToUpdate.length.toLocaleString()} รายการ...`);
+            const totalItems = itemsToUpdate.length;
+            showErpSyncSpinner(
+                `กำลังอัปเดตข้อมูล ${totalItems.toLocaleString()} รายการ...`,
+                'กำลังเตรียมข้อมูลและเชื่อมต่อฐานข้อมูล กรุณาอย่าปิดหน้าต่างนี้',
+                5,
+                'เตรียมข้อมูล'
+            );
+            await yieldToBrowserFrame(60);
+
+            window.isBulkErpSyncing = true;
             try {
                 const operator = (isLoggedIn && currentUser && currentUser.fullName) ? currentUser.fullName : 'สโตร์ (ERP Sync)';
                 const nowTimestamp = Date.now();
@@ -2588,8 +2682,8 @@
                     }
                 });
 
-                // 1. อัปเดตลง memory db และเตรียมคำสั่งอัปเดต Firebase โดยตรงทันที
-                const fbUpdates = {};
+                // 1. อัปเดตลง memory db และรวบรวมดัชนีรายการที่เปลี่ยน (แบ่งส่งทีละชุด ป้องกันเว็บค้าง/เมมโมรีเต็ม)
+                const modifiedIndices = [];
                 let directCostUpdatedCount = 0;
                 let directPriceUpdatedCount = 0;
                 let directStockChangedCount = 0;
@@ -2604,17 +2698,14 @@
                         let anyPUpdated = false;
                         if (it.erpPriceA !== null && it.erpPriceA !== undefined && !isNaN(it.erpPriceA)) {
                             prod.price_a = it.newPriceA;
-                            fbUpdates[`appData/products/${pIdx}/price_a`] = it.newPriceA;
                             if (it.isPriceAChanged) anyPUpdated = true;
                         }
                         if (it.erpPriceB !== null && it.erpPriceB !== undefined && !isNaN(it.erpPriceB)) {
                             prod.price_b = it.newPriceB;
-                            fbUpdates[`appData/products/${pIdx}/price_b`] = it.newPriceB;
                             if (it.isPriceBChanged) anyPUpdated = true;
                         }
                         if (it.erpPriceC !== null && it.erpPriceC !== undefined && !isNaN(it.erpPriceC)) {
                             prod.price_c = it.newPriceC;
-                            fbUpdates[`appData/products/${pIdx}/price_c`] = it.newPriceC;
                             if (it.isPriceCChanged) anyPUpdated = true;
                         }
                         if (anyPUpdated) directPriceUpdatedCount++;
@@ -2623,58 +2714,90 @@
                         prod.price_a = it.newPriceA;
                         prod.price_b = it.newPriceB;
                         prod.price_c = it.newPriceC;
-                        fbUpdates[`appData/products/${pIdx}/cost`] = it.newCost;
-                        fbUpdates[`appData/products/${pIdx}/price_a`] = it.newPriceA;
-                        fbUpdates[`appData/products/${pIdx}/price_b`] = it.newPriceB;
-                        fbUpdates[`appData/products/${pIdx}/price_c`] = it.newPriceC;
                         directCostUpdatedCount++;
                     }
 
                     if (it.hasOnHand && it.newStock !== null && !isNaN(it.newStock)) {
                         prod.stock_qty = it.newStock;
-                        fbUpdates[`appData/products/${pIdx}/stock_qty`] = it.newStock;
                         if (it.isStockChanged) directStockChangedCount++;
 
                         if (Array.isArray(it.branchStocks) && it.branchStocks.length > 0) {
                             prod.branch_stocks = it.branchStocks;
-                            fbUpdates[`appData/products/${pIdx}/branch_stocks`] = it.branchStocks;
                             directBranchUpdatedCount++;
                         }
                     }
 
                     prod.erp_updated_at = erpSnapshotLabel;
-                    fbUpdates[`appData/products/${pIdx}/erp_updated_at`] = erpSnapshotLabel;
+                    modifiedIndices.push(pIdx);
                 });
 
-                fbUpdates['appData/lastUpdated'] = nowTimestamp;
-
-                // อัปเดตไปยัง Firebase Realtime Database โดยตรงทันที
+                // 2. อัปเดตไปยัง Firebase Realtime Database แบบแบ่งเป็นชุดย่อย (Batch ละ 120 รายการ) เพื่อความลื่นไหลไม่กินแรม
                 try {
                     if (typeof firebase !== 'undefined' && firebase.database) {
-                        await firebase.database().ref().update(fbUpdates);
+                        const CHUNK_SIZE = 120;
+                        const totalBatches = Math.max(1, Math.ceil(modifiedIndices.length / CHUNK_SIZE));
+                        for (let b = 0; b < modifiedIndices.length; b += CHUNK_SIZE) {
+                            const slice = modifiedIndices.slice(b, b + CHUNK_SIZE);
+                            const batchObj = {};
+                            for (let k = 0; k < slice.length; k++) {
+                                const pIdx = slice[k];
+                                // ล้างค่า undefined ที่ Firebase ไม่รองรับ
+                                batchObj[String(pIdx)] = JSON.parse(JSON.stringify(allProducts[pIdx]));
+                            }
+                            const doneCount = Math.min(b + slice.length, modifiedIndices.length);
+                            const batchNum = Math.floor(b / CHUNK_SIZE) + 1;
+                            const pct = 10 + Math.round((doneCount / Math.max(1, modifiedIndices.length)) * 65);
+                            updateErpSyncSpinner(
+                                `กำลังบันทึกข้อมูลลงฐานข้อมูล...`,
+                                `ชุดที่ ${batchNum}/${totalBatches} (${doneCount.toLocaleString()} / ${modifiedIndices.length.toLocaleString()} รายการ)`,
+                                pct,
+                                'กำลังอัปเดต Firebase'
+                            );
+                            await firebase.database().ref('appData/products').update(batchObj);
+                            await yieldToBrowserFrame(20);
+                        }
+
+                        if (typeof currentLastUpdated !== 'undefined') {
+                            currentLastUpdated = nowTimestamp;
+                        }
+                        await firebase.database().ref('appData/lastUpdated').set(nowTimestamp);
                     }
                 } catch (fbErr) {
-                    console.warn("Direct Firebase update warning:", fbErr);
+                    console.warn("Direct Firebase chunked update warning:", fbErr);
                 }
 
-                // บันทึกทับ LocalStorage Cache ทันที
-                try {
-                    if (typeof LS_CACHE_KEY !== 'undefined') {
-                        localStorage.setItem(LS_CACHE_KEY, JSON.stringify({
-                            data: db,
-                            lastUpdated: nowTimestamp
-                        }));
-                    }
-                } catch (e) {}
+                // บันทึก LocalStorage Cache เพียงครั้งเดียวหลังจบชุดทั้งหมด
+                updateErpSyncSpinner(
+                    'กำลังอัปเดตแคชและหน้าจอ...',
+                    'กำลังจัดเก็บข้อมูลไว้บนเครื่อง',
+                    80,
+                    'อัปเดตแคชในเครื่อง'
+                );
+                await yieldToBrowserFrame(20);
+                if (typeof invalidateLocalCacheNow === 'function') {
+                    invalidateLocalCacheNow();
+                } else {
+                    try {
+                        if (typeof LS_CACHE_KEY !== 'undefined') {
+                            localStorage.setItem(LS_CACHE_KEY, JSON.stringify({
+                                data: db,
+                                lastUpdated: nowTimestamp
+                            }));
+                        }
+                    } catch (e) {}
+                }
 
-                // รีเฟรชหน้าจอทันที ไม่ต้องรอนาน
-                if (typeof renderCatalog === 'function') renderCatalog();
-                if (typeof renderRestockTable === 'function') renderRestockTable();
-                if (typeof renderManageProductsTable === 'function') renderManageProductsTable();
-                if (typeof updateAllViews === 'function') updateAllViews();
+                // 3. ส่งไปยัง Google Apps Script เพื่อบันทึกลง Google Sheets และ Transactions (จำกัดเวลารอไม่ให้ค้างนานเกิน 20 วินาที)
+                updateErpSyncSpinner(
+                    'กำลังซิงค์ข้อมูลลง Google Sheets...',
+                    'Firebase อัปเดตแล้ว กำลังบันทึกประวัติลง Google Sheets',
+                    88,
+                    'ซิงค์ Google Sheets'
+                );
+                await yieldToBrowserFrame(20);
 
-                // 2. ส่งไปยัง Google Apps Script เพื่อบันทึกลง Google Sheets และ Transactions
                 let resData = null;
+                let bgSheetPending = false;
                 try {
                     const branchSummary = selectedSheets.length > 0 ? ` [${selectedSheets.map(getErpShortBranchName).join('+')}]` : '';
                     const payload = {
@@ -2701,17 +2824,34 @@
                         }))
                     };
 
-                    const res = await fetch(API_URL, {
+                    const fetchPromise = fetch(API_URL, {
                         method: 'POST',
                         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                         body: JSON.stringify({ action: 'syncErpStock', payload: payload })
-                    });
-                    resData = await res.json();
+                    }).then(r => r.json());
+
+                    const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ __timeout: true }), 20000));
+                    const raceResult = await Promise.race([fetchPromise, timeoutPromise]);
+                    if (raceResult && raceResult.__timeout) {
+                        bgSheetPending = true;
+                    } else {
+                        resData = raceResult;
+                    }
                 } catch (apiErr) {
                     console.warn("API_URL background sync warning:", apiErr);
                 }
 
-                hideLoading();
+                updateErpSyncSpinner('อัปเดตเสร็จสมบูรณ์!', 'กำลังรีเฟรชหน้าจอแสดงผล...', 100, 'เสร็จสิ้น');
+                await yieldToBrowserFrame(40);
+
+                // รีเฟรชหน้าจอเพียงครั้งเดียวอย่างเบาๆ
+                if (typeof updateAllViews === 'function') {
+                    updateAllViews();
+                } else if (typeof renderCatalog === 'function') {
+                    renderCatalog();
+                }
+
+                hideErpSyncSpinner();
 
                 const costCount = (resData && resData.data && resData.data.costUpdatedCount !== undefined)
                     ? resData.data.costUpdatedCount : directCostUpdatedCount;
@@ -2740,6 +2880,8 @@
                 }
                 if (txId) {
                     detailsList += `<li>บันทึกประวัติ Transaction: <span class="font-mono font-bold text-slate-700">${escapeHTML(txId)}</span></li>`;
+                } else if (bgSheetPending) {
+                    detailsList += `<li class="text-slate-500">ข้อมูลบนเว็บอัปเดตครบแล้ว (Google Sheets กำลังทยอยบันทึกเบื้องหลัง)</li>`;
                 }
 
                 await Swal.fire({
@@ -2759,13 +2901,8 @@
                         confirmButton: 'rounded-xl font-semibold !text-xs !py-2 !px-4'
                     }
                 });
-
-                if (typeof renderCatalog === 'function') renderCatalog();
-                if (typeof renderRestockTable === 'function') renderRestockTable();
-                if (typeof renderManageProductsTable === 'function') renderManageProductsTable();
-                if (typeof updateAllViews === 'function') updateAllViews();
             } catch (err) {
-                hideLoading();
+                hideErpSyncSpinner();
                 console.error(err);
                 Swal.fire({
                     icon: 'error',
@@ -2773,6 +2910,8 @@
                     text: err.message || 'ไม่สามารถติดต่อเซิร์ฟเวอร์ได้',
                     customClass: { popup: 'rounded-2xl' }
                 });
+            } finally {
+                window.isBulkErpSyncing = false;
             }
         }
         window.executeSyncErpStock = executeSyncErpStock;

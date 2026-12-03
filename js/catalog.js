@@ -464,13 +464,14 @@
                                 <div class="flex flex-wrap gap-2 mb-3">
                                     <span class="text-xs font-medium text-blue-500 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">${escapeHTML(p.category) || 'ไม่ระบุประเภท'}</span>
                                     <span class="text-xs font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">หน่วย: ${escapeHTML(p.unit) || 'ชิ้น'}</span>
-                                    ${p.stock_qty < 0 ? 
+                                    ${(Array.isArray(p.branch_stocks) && p.branch_stocks.length > 0) ? '' : (
+                                      p.stock_qty < 0 ? 
                                         `<span class="text-xs font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded border border-red-200"><i class="fa-solid fa-triangle-exclamation mr-1"></i>ติดลบ: ${p.stock_qty}</span>` : 
                                       (p.stock_qty == 0 ? 
                                         `<span class="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-200"><i class="fa-solid fa-circle-exclamation mr-1"></i>หมดสต็อก</span>` : 
                                       (p.stock_qty <= 5 ? 
                                         `<span class="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-100"><i class="fa-solid fa-circle-exclamation mr-1"></i>เหลือน้อย: ${p.stock_qty}</span>` : 
-                                        `<span class="text-xs font-bold text-green-600 bg-green-50 px-2 py-0.5 rounded border border-green-100"><i class="fa-solid fa-circle-check mr-1"></i>คงเหลือ: ${p.stock_qty}</span>`))}
+                                        `<span class="text-xs font-bold text-green-600 bg-green-50 px-2 py-0.5 rounded border border-green-100"><i class="fa-solid fa-circle-check mr-1"></i>คงเหลือ: ${p.stock_qty}</span>`)))}
                                 </div>
                                 ${renderProductBranchStockBadges(p, false)}
                                 <div class="mb-4">
@@ -911,12 +912,16 @@
             }
             
             const pdStockEl = document.getElementById('pd_stock');
-            if (p.stock_qty <= 0) {
+            const hasBranchStocks = Array.isArray(p.branch_stocks) && p.branch_stocks.length > 0;
+            if (hasBranchStocks) {
+                pdStockEl.className = "hidden";
+                pdStockEl.innerText = "";
+            } else if (p.stock_qty <= 0) {
                 pdStockEl.className = "bg-red-100 text-red-700 text-xs font-bold px-3 py-1 rounded-full shadow-sm";
                 pdStockEl.innerText = "หมดสต็อก";
             } else {
                 pdStockEl.className = "bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-full shadow-sm";
-                pdStockEl.innerText = "คงเหลือรวม: " + p.stock_qty + " " + (p.unit || 'ชิ้น');
+                pdStockEl.innerText = "คงเหลือในคลัง: " + p.stock_qty + " " + (p.unit || 'ชิ้น');
             }
 
             // แสดงสต็อกแยกตามสาขา (ERP)
@@ -1884,9 +1889,10 @@
 
         function renderEditProductTable() {
             const tbody = document.getElementById('editProductTableBody');
-            const searchKeywordString = document.getElementById('searchEditProduct').value.toLowerCase();
+            if (!tbody) return;
+            const searchEl = document.getElementById('searchEditProduct');
+            const searchKeywordString = searchEl ? searchEl.value.toLowerCase() : '';
             const searchKeywords = searchKeywordString.split(/\s+/).filter(k => k.length > 0);
-            tbody.innerHTML = '';
 
             let filteredProducts = (db.products || []).slice();
             if (searchKeywords.length > 0) {
@@ -1904,7 +1910,7 @@
             });
             if (filteredProducts.length === 0) { tbody.innerHTML = `<tr><td colspan="12" class="p-8 text-center text-gray-500">ไม่พบรายการอะไหล่ที่ค้นหา</td></tr>`; return; }
 
-            filteredProducts.forEach((p, index) => {
+            const rowsHtml = filteredProducts.map((p, index) => {
                 const costVal = parseFloat(String(p.cost).replace(/,/g, '')) || 0;
                 const costStr = costVal.toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
                 const pA = fNumber(p.price_a, costVal * 2.1);
@@ -1913,7 +1919,7 @@
                 
                 const isCancelled = p.note && (p.note.trim() === 'ยกเลิกใช้' || p.note.includes('ยกเลิกใช้'));
 
-                let tr = `
+                return `
                     <tr class="hover:bg-blue-50/30 border-b border-gray-200 transition ${isCancelled ? 'bg-red-50/10' : ''}">
                         <td class="p-4 text-center text-gray-500">${index + 1}</td>
                         <td class="p-3"><img src="${escapeHTML(formatImageUrl(p.image_url, 100))}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="w-12 h-12 object-cover rounded-lg shadow-sm border border-gray-200 bg-white ${isCancelled ? 'opacity-50 grayscale' : ''}" onerror="handleImgError(this, '${escapeForJS(p.image_url || '')}')"></td>
@@ -1925,8 +1931,9 @@
                         <td class="p-4 text-green-600 font-bold text-right">${pB}</td>
                         <td class="p-4 text-orange-600 font-bold text-right">${pC}</td>
                         <td class="p-4 text-center font-bold text-slate-700">
-                            <div>${p.stock_qty || 0}</div>
-                            ${renderProductBranchStockBadges(p, true)}
+                            ${(Array.isArray(p.branch_stocks) && p.branch_stocks.length > 0)
+                                ? renderProductBranchStockBadges(p, true)
+                                : `<div>${p.stock_qty || 0}</div>`}
                         </td>
                         <td class="p-4 text-center">
                             <label class="inline-flex items-center cursor-pointer select-none">
@@ -1941,8 +1948,8 @@
                         </td>
                     </tr>
                 `;
-                tbody.insertAdjacentHTML('beforeend', tr);
             });
+            tbody.innerHTML = rowsHtml.join('');
         }
 
         // ===== ดู/แก้ไขการจับคู่ (Mapping Management by Machine) =====

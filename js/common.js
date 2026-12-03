@@ -137,17 +137,73 @@ let syncRealtimeDebounceTimer = null;
 let lastRealtimeNotificationTs = 0;
 let updateViewsDebounceTimer = null;
 
+let _invalidateCacheTimer = null;
+window.isBulkErpSyncing = false;
+
+function findKhaoYoiBranchEntry(product) {
+    if (!product || !Array.isArray(product.branch_stocks) || product.branch_stocks.length === 0) return null;
+    return product.branch_stocks.find(b => {
+        const label = String((b && (b.name || b.shortName)) || '').trim();
+        return label.includes('เขาย้อย') || label.includes('เพชรบุรี');
+    }) || null;
+}
+window.findKhaoYoiBranchEntry = findKhaoYoiBranchEntry;
+
+function getKhaoYoiStockQty(product) {
+    if (!product) return 0;
+    const ky = findKhaoYoiBranchEntry(product);
+    if (ky) {
+        return Math.round((parseFloat(ky.onHand) || 0) * 1000) / 1000;
+    }
+    return Math.round((parseFloat(product.stock_qty) || 0) * 1000) / 1000;
+}
+window.getKhaoYoiStockQty = getKhaoYoiStockQty;
+
+function applyKhaoYoiStockDelta(product, delta) {
+    if (!product) return 0;
+    const d = parseFloat(delta) || 0;
+    const ky = findKhaoYoiBranchEntry(product);
+    if (ky) {
+        const nextOnHand = Math.round(((parseFloat(ky.onHand) || 0) + d) * 1000) / 1000;
+        ky.onHand = nextOnHand;
+        ky.available = Math.round((nextOnHand - (parseFloat(ky.reserved) || 0)) * 1000) / 1000;
+        product.stock_qty = nextOnHand;
+        return nextOnHand;
+    }
+    const nextStock = Math.round(((parseFloat(product.stock_qty) || 0) + d) * 1000) / 1000;
+    product.stock_qty = nextStock;
+    return nextStock;
+}
+window.applyKhaoYoiStockDelta = applyKhaoYoiStockDelta;
+
 function scheduleUpdateViews() {
+    if (window.isBulkErpSyncing) return;
     if (updateViewsDebounceTimer) clearTimeout(updateViewsDebounceTimer);
     updateViewsDebounceTimer = setTimeout(() => {
         updateAllViews();
-    }, 120);
+    }, 150);
 }
 
-function invalidateLocalCache() {
+function invalidateLocalCacheNow() {
+    if (_invalidateCacheTimer) {
+        clearTimeout(_invalidateCacheTimer);
+        _invalidateCacheTimer = null;
+    }
     try {
         localStorage.setItem(LS_CACHE_KEY, JSON.stringify({ data: db, lastUpdated: currentLastUpdated, ts: Date.now() }));
     } catch(e) {}
+}
+window.invalidateLocalCacheNow = invalidateLocalCacheNow;
+
+function invalidateLocalCache() {
+    if (window.isBulkErpSyncing) return;
+    if (_invalidateCacheTimer) clearTimeout(_invalidateCacheTimer);
+    _invalidateCacheTimer = setTimeout(() => {
+        _invalidateCacheTimer = null;
+        try {
+            localStorage.setItem(LS_CACHE_KEY, JSON.stringify({ data: db, lastUpdated: currentLastUpdated, ts: Date.now() }));
+        } catch(e) {}
+    }, 350);
 }
         
         let db = { products: [], machines: [], mappings: [] };
@@ -796,7 +852,9 @@ let transactions = [];
         });
 
         function showLoading(text = 'กำลังโหลดข้อมูล...') {
-            if (Swal.isVisible()) {
+            const existingPopup = Swal.isVisible() ? Swal.getPopup() : null;
+            const isClosingOrToast = !existingPopup || existingPopup.classList.contains('swal2-hide') || existingPopup.classList.contains('swal2-toast');
+            if (!isClosingOrToast) {
                 const titleEl = Swal.getTitle();
                 if (titleEl) titleEl.textContent = text;
                 const htmlEl = Swal.getHtmlContainer();
@@ -2068,10 +2126,14 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
         function setupGranularFirebaseListeners() {
             // 1. ดักฟังเฉพาะสินค้าที่เปลี่ยน (ส่งข้อมูลเฉพาะสินค้านั้น ~300 bytes แทนที่จะส่งทั้ง 570 KB)
             firebase.database().ref('appData/products').on('child_changed', (snap) => {
+                if (window.isBulkErpSyncing) return;
                 const updated = snap.val();
                 if (!updated || !updated.id || !db || !Array.isArray(db.products)) return;
+                const snapKeyNum = Number(snap.key);
                 const pId = String(updated.id).trim();
-                const idx = db.products.findIndex(p => String(p.id).trim() === pId);
+                let idx = (!isNaN(snapKeyNum) && db.products[snapKeyNum] && String(db.products[snapKeyNum].id).trim() === pId)
+                    ? snapKeyNum
+                    : db.products.findIndex(p => p && String(p.id).trim() === pId);
                 if (idx !== -1) {
                     db.products[idx] = updated;
                 } else {
@@ -2123,8 +2185,8 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                     return;
                 }
 
-                // หากเครื่องนี้เป็นคนกด Sync จาก Google Sheet เอง มี Loading Modal & แจ้งเตือนของตัวเองอยู่แล้ว
-                if (isSyncingFromGoogleSheets) {
+                // หากเครื่องนี้เป็นคนกด Sync จาก Google Sheet หรือ ERP เอง มี Loading Modal & แจ้งเตือนของตัวเองอยู่แล้ว
+                if (isSyncingFromGoogleSheets || window.isBulkErpSyncing) {
                     currentLastUpdated = serverTs;
                     return;
                 }
@@ -3273,15 +3335,21 @@ async function executeDirectCheckout(payload) {
     let lots = ensureArray(lotsSnap.val());
     let transactions = ensureArray(txSnap.val());
     
-    // ตรวจสอบสต็อกล่าสุดเฉพาะสินค้าในตะกร้า (ใช้เน็ตแค่หลักสิบ bytes แทน 450 KB)
+    // ตรวจสอบสต็อกล่าสุดเฉพาะสินค้าในตะกร้า (ดึงทั้ง stock_qty และ branch_stocks เพื่อให้ยอดสาขาเขาย้อยแม่นยำ)
     for (const item of (payload.cart || [])) {
         const pId = String(item.id).trim();
         const pIdx = products.findIndex(p => String(p.id).trim() === pId);
         if (pIdx !== -1) {
             try {
-                const freshSnap = await firebase.database().ref(`appData/products/${pIdx}/stock_qty`).get();
-                if (freshSnap.exists()) {
-                    products[pIdx].stock_qty = freshSnap.val();
+                const [freshStockSnap, freshBranchSnap] = await Promise.all([
+                    firebase.database().ref(`appData/products/${pIdx}/stock_qty`).get(),
+                    firebase.database().ref(`appData/products/${pIdx}/branch_stocks`).get()
+                ]);
+                if (freshStockSnap.exists()) {
+                    products[pIdx].stock_qty = freshStockSnap.val();
+                }
+                if (freshBranchSnap.exists()) {
+                    products[pIdx].branch_stocks = freshBranchSnap.val();
                 }
             } catch(_) {}
         }
@@ -3291,14 +3359,14 @@ async function executeDirectCheckout(payload) {
     const prodMap = {};
     products.forEach(p => { prodMap[String(p.id).trim()] = p; });
     
-    // ตรวจสอบสต็อก
+    // ตรวจสอบสต็อก (ยึดยอดสาขาเขาย้อยเพชรบุรีสำหรับระบบเบิก POS)
     const initialLotsLen = lots.length;
     cart.forEach(item => {
         const pId = String(item.id).trim();
         const product = prodMap[pId];
         if (!product) throw new Error("ไม่พบอะไหล่รหัส " + pId + " ในระบบ");
         
-        const stockQty = parseFloat(product.stock_qty) || 0;
+        const stockQty = getKhaoYoiStockQty(product);
         
         // หาก product มีสต็อกคงเหลือ และ Lot ยังน้อยกว่า stock_qty ให้สร้าง Lot สำรองให้อัตโนมัติ (ปลดล็อกให้เบิกได้แม้สต็อกไม่พอหรือเป็น 0)
         if (stockQty > 0) {
@@ -3384,7 +3452,7 @@ async function executeDirectCheckout(payload) {
             });
         }
         
-        product.stock_qty = (parseFloat(product.stock_qty) || 0) - item.qty;
+        applyKhaoYoiStockDelta(product, -(parseFloat(item.qty) || 0));
     });
     
     const now = new Date();
@@ -3454,6 +3522,9 @@ async function executeDirectCheckout(payload) {
     const updates = {};
     modifiedProdIndices.forEach(pIdx => {
         updates[`appData/products/${pIdx}/stock_qty`] = products[pIdx].stock_qty;
+        if (Array.isArray(products[pIdx].branch_stocks)) {
+            updates[`appData/products/${pIdx}/branch_stocks`] = products[pIdx].branch_stocks;
+        }
     });
     modifiedLotsMap.forEach((qty, lIdx) => {
         if (lIdx < initialLotsLen) {
@@ -3523,9 +3594,7 @@ async function executeDirectRestock(payload) {
         note: payload.note || "เติมสต็อกอะไหล่"
     };
     
-    const currentStock = parseFloat(product.stock_qty) || 0;
-    const newStock = currentStock + qty;
-    product.stock_qty = newStock;
+    const newStock = applyKhaoYoiStockDelta(product, qty);
     product.cost = cost;
     product.price_a = pA;
     product.price_b = pB;
@@ -3577,6 +3646,9 @@ async function executeDirectRestock(payload) {
     // Multi-path granular write - ส่งเฉพาะข้อมูลที่เปลี่ยน ประหยัดเน็ต 99.9%
     const updates = {};
     updates[`appData/products/${pIndex}/stock_qty`] = newStock;
+    if (Array.isArray(product.branch_stocks)) {
+        updates[`appData/products/${pIndex}/branch_stocks`] = product.branch_stocks;
+    }
     updates[`appData/products/${pIndex}/cost`] = cost;
     updates[`appData/products/${pIndex}/price_a`] = pA;
     updates[`appData/products/${pIndex}/price_b`] = pB;
@@ -3630,7 +3702,7 @@ async function executeDirectCancelTransaction(payload) {
             const pId = String(it.product_id).trim();
             const pIndex = products.findIndex(p => String(p.id).trim() === pId);
             if (pIndex !== -1) {
-                products[pIndex].stock_qty = (parseFloat(products[pIndex].stock_qty) || 0) + (parseFloat(it.qty) || 0);
+                applyKhaoYoiStockDelta(products[pIndex], parseFloat(it.qty) || 0);
                 modifiedProdIndices.add(pIndex);
             }
             if (it.lot_id) {
@@ -3648,6 +3720,9 @@ async function executeDirectCancelTransaction(payload) {
     
     modifiedProdIndices.forEach(pIdx => {
         updates[`appData/products/${pIdx}/stock_qty`] = products[pIdx].stock_qty;
+        if (Array.isArray(products[pIdx].branch_stocks)) {
+            updates[`appData/products/${pIdx}/branch_stocks`] = products[pIdx].branch_stocks;
+        }
     });
     modifiedLotsMap.forEach((remQty, lIdx) => {
         updates[`lots/${lIdx}/remaining_qty`] = remQty;
@@ -3718,7 +3793,7 @@ async function executeDirectUpdateApprovalStatus(payload) {
                 const pId = String(it.product_id).trim();
                 const pIndex = products.findIndex(p => String(p.id).trim() === pId);
                 if (pIndex !== -1) {
-                    products[pIndex].stock_qty = (parseFloat(products[pIndex].stock_qty) || 0) + (parseFloat(it.qty) || 0);
+                    applyKhaoYoiStockDelta(products[pIndex], parseFloat(it.qty) || 0);
                     modifiedProdIndices.add(pIndex);
                 }
                 if (it.lot_id) {
@@ -3740,7 +3815,7 @@ async function executeDirectUpdateApprovalStatus(payload) {
                     const oldPid = String(oldItem.product_id).trim();
                     const pIndex = products.findIndex(p => String(p.id).trim() === oldPid);
                     if (pIndex !== -1) {
-                        products[pIndex].stock_qty = (parseFloat(products[pIndex].stock_qty) || 0) + (parseFloat(oldItem.qty) || 0);
+                        applyKhaoYoiStockDelta(products[pIndex], parseFloat(oldItem.qty) || 0);
                         modifiedProdIndices.add(pIndex);
                     }
                     if (oldItem.lot_id) {
@@ -3763,7 +3838,7 @@ async function executeDirectUpdateApprovalStatus(payload) {
                 if (q <= 0) throw new Error("จำนวนอะไหล่ต้องมากกว่า 0");
                 const product = prodMap[pId];
                 if (!product) throw new Error("ไม่พบรหัสสินค้า " + pId + " ในระบบ");
-                const stockQty = parseFloat(product.stock_qty) || 0;
+                const stockQty = getKhaoYoiStockQty(product);
                 if (stockQty > 0) {
                     const prodLots = lots.filter(l => String(l.product_id).trim() === pId && (parseFloat(l.remaining_qty) || 0) > 0);
                     const totalLotQty = prodLots.reduce((sum, l) => sum + (parseFloat(l.remaining_qty) || 0), 0);
@@ -3836,7 +3911,7 @@ async function executeDirectUpdateApprovalStatus(payload) {
                     });
                 }
                 
-                product.stock_qty = (parseFloat(product.stock_qty) || 0) - (parseFloat(item.qty) || 0);
+                applyKhaoYoiStockDelta(product, -(parseFloat(item.qty) || 0));
             });
             
             const calcPartsTotal = newItems.reduce((sum, it) => sum + (it.subtotal || 0), 0);
@@ -3863,6 +3938,9 @@ async function executeDirectUpdateApprovalStatus(payload) {
     
     modifiedProdIndices.forEach(pIdx => {
         updates[`appData/products/${pIdx}/stock_qty`] = products[pIdx].stock_qty;
+        if (Array.isArray(products[pIdx].branch_stocks)) {
+            updates[`appData/products/${pIdx}/branch_stocks`] = products[pIdx].branch_stocks;
+        }
     });
     modifiedLotsMap.forEach((remQty, lIdx) => {
         if (lIdx < initialLotsLen) {
