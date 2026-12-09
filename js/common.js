@@ -305,6 +305,13 @@ let transactions = [];
 
             fetchData(false); 
             updateAuthUI(); 
+            refreshPendingUsersBadge();
+
+            if (isLoggedIn && currentUser && currentUser.mustChangePassword) {
+                setTimeout(() => {
+                    promptForceChangePassword();
+                }, 250);
+            }
         });
 
         document.addEventListener('click', function(event) {
@@ -562,6 +569,10 @@ let transactions = [];
                                 <option value="outsource">Outsource (บุคลากรภายนอก)</option>
                             </select>
                         </div>
+                        <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-800 flex items-start gap-2">
+                            <i class="fa-solid fa-shield-halved text-amber-500 mt-0.5 flex-shrink-0"></i>
+                            <span>หลังสมัครสมาชิก บัญชีของคุณจะต้อง<b>รอการอนุมัติจากผู้ดูแลระบบ (ADMIN)</b> ก่อนจึงจะสามารถเข้าสู่ระบบใช้งานได้</span>
+                        </div>
                     </div>
                 `,
                 confirmButtonText: 'สมัครสมาชิก',
@@ -620,13 +631,19 @@ let transactions = [];
                         hideLoading();
                         if (resData.status === 'success') {
                             Swal.fire({
-                                icon: 'success',
-                                title: 'สมัครสมาชิกสำเร็จ!',
-                                text: 'คุณสามารถเข้าสู่ระบบด้วย อีเมล หรือ เบอร์โทรศัพท์ ได้ทันที',
-                                confirmButtonText: 'ตกลง',
-                                confirmButtonColor: '#10b981'
-                            }).then(() => {
-                                showLoginDialog();
+                                icon: 'info',
+                                title: 'ส่งคำขอสมัครสมาชิกสำเร็จ!',
+                                html: `
+                                    <div class="text-xs text-slate-600 space-y-2">
+                                        <p class="font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                                            <i class="fa-solid fa-user-clock mr-1"></i> บัญชีของคุณอยู่ในสถานะ "รอการอนุมัติ"
+                                        </p>
+                                        <p>กรุณารอผู้ดูแลระบบ (ADMIN) ตรวจสอบและอนุมัติบัญชีของคุณก่อน จึงจะสามารถเข้าสู่ระบบด้วยอีเมลหรือเบอร์โทรศัพท์ได้</p>
+                                    </div>
+                                `,
+                                confirmButtonText: 'รับทราบ',
+                                confirmButtonColor: '#2563eb',
+                                customClass: { popup: 'rounded-2xl' }
                             });
                         } else {
                             Swal.fire({
@@ -732,15 +749,139 @@ let transactions = [];
                     }
                     sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
                     updateAuthUI();
+                    refreshPendingUsersBadge();
                     const targetView = (currentUser.allowedViews && currentUser.allowedViews.includes('view-catalog')) 
                         ? 'view-catalog' 
                         : (currentUser.allowedViews && currentUser.allowedViews[0] ? currentUser.allowedViews[0] : 'view-catalog');
                     switchView(targetView);
-                    showToast(`ยินดีต้อนรับ ${currentUser.fullName}!`, 'success');
-                    if (onSuccess) onSuccess();
+
+                    if (currentUser.mustChangePassword) {
+                        promptForceChangePassword(onSuccess);
+                    } else {
+                        showToast(`ยินดีต้อนรับ ${currentUser.fullName}!`, 'success');
+                        if (onSuccess) onSuccess();
+                    }
                 }
             });
         }
+
+        function promptForceChangePassword(onComplete) {
+            if (!isLoggedIn || !currentUser || !currentUser.email) return;
+
+            Swal.fire({
+                title: '<div class="flex items-center justify-center gap-2 text-amber-600"><i class="fa-solid fa-key"></i><span>ตั้งรหัสผ่านใหม่</span></div>',
+                html: `
+                    <div class="text-left space-y-3 mt-1">
+                        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 flex items-start gap-2.5">
+                            <i class="fa-solid fa-shield-halved text-amber-500 text-base mt-0.5 flex-shrink-0"></i>
+                            <div>
+                                <div class="font-bold">รหัสผ่านของคุณถูกรีเซตโดยผู้ดูแลระบบ</div>
+                                <div class="text-amber-700 mt-0.5">กรุณาตั้งรหัสผ่านใหม่สำหรับบัญชี <b>${escapeHTML(currentUser.fullName)}</b> (${escapeHTML(currentUser.email)}) ก่อนเข้าใช้งานระบบ</div>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">รหัสผ่านใหม่ <span class="text-red-500">*</span></label>
+                            <div class="relative">
+                                <input type="password" id="swal-force-new-pass" placeholder="อย่างน้อย 4 ตัวอักษร (ห้ามใช้ 0000)" class="w-full px-3.5 py-2.5 pr-10 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 outline-none">
+                                <button type="button" onclick="const el=document.getElementById('swal-force-new-pass'); el.type=el.type==='password'?'text':'password'; this.querySelector('i').classList.toggle('fa-eye'); this.querySelector('i').classList.toggle('fa-eye-slash');" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                                    <i class="fa-solid fa-eye text-xs"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">ยืนยันรหัสผ่านใหม่ <span class="text-red-500">*</span></label>
+                            <div class="relative">
+                                <input type="password" id="swal-force-confirm-pass" placeholder="กรอกรหัสผ่านใหม่อีกครั้ง" class="w-full px-3.5 py-2.5 pr-10 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 outline-none">
+                                <button type="button" onclick="const el=document.getElementById('swal-force-confirm-pass'); el.type=el.type==='password'?'text':'password'; this.querySelector('i').classList.toggle('fa-eye'); this.querySelector('i').classList.toggle('fa-eye-slash');" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                                    <i class="fa-solid fa-eye text-xs"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `,
+                confirmButtonText: '<i class="fa-solid fa-check mr-1.5"></i> บันทึกรหัสผ่านใหม่',
+                confirmButtonColor: '#059669',
+                showCancelButton: true,
+                cancelButtonText: 'ออกจากระบบ',
+                cancelButtonColor: '#94a3b8',
+                allowOutsideClick: false,
+                allowEscapeKey: false,
+                showLoaderOnConfirm: true,
+                customClass: {
+                    popup: 'rounded-2xl shadow-2xl',
+                    confirmButton: 'rounded-xl font-bold text-sm px-5 py-2.5',
+                    cancelButton: 'rounded-xl font-semibold text-sm px-4 py-2.5'
+                },
+                didOpen: () => {
+                    const p1 = document.getElementById('swal-force-new-pass');
+                    const p2 = document.getElementById('swal-force-confirm-pass');
+                    if (p1) p1.focus();
+                    if (p2) {
+                        p2.addEventListener('keydown', (e) => {
+                            if (e.key === 'Enter') Swal.clickConfirm();
+                        });
+                    }
+                },
+                preConfirm: () => {
+                    const newPassword = (document.getElementById('swal-force-new-pass')?.value || '').trim();
+                    const confirmPassword = (document.getElementById('swal-force-confirm-pass')?.value || '').trim();
+
+                    if (!newPassword || !confirmPassword) {
+                        Swal.showValidationMessage('กรุณากรอกรหัสผ่านใหม่และยืนยันรหัสผ่านให้ครบถ้วน');
+                        return false;
+                    }
+                    if (newPassword.length < 4) {
+                        Swal.showValidationMessage('รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร');
+                        return false;
+                    }
+                    if (newPassword === '0000') {
+                        Swal.showValidationMessage('กรุณาตั้งรหัสผ่านใหม่ที่ไม่ใช่ "0000"');
+                        return false;
+                    }
+                    if (newPassword !== confirmPassword) {
+                        Swal.showValidationMessage('รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน');
+                        return false;
+                    }
+
+                    return fetch(API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({
+                            action: 'completeForcePasswordChange',
+                            payload: {
+                                currentEmail: currentUser.email,
+                                newPassword: newPassword
+                            }
+                        })
+                    }).then(res => res.json()).then(resData => {
+                        if (resData.status !== 'success') {
+                            throw new Error(resData.message || 'ไม่สามารถบันทึกรหัสผ่านใหม่ได้');
+                        }
+                        return true;
+                    }).catch(err => {
+                        Swal.showValidationMessage(`<i class="fa-solid fa-circle-exclamation mr-1.5"></i>${err.message}`);
+                    });
+                }
+            }).then((res) => {
+                if (res.isConfirmed) {
+                    currentUser.mustChangePassword = false;
+                    sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
+                    showToast('ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว! ยินดีต้อนรับเข้าสู่ระบบ', 'success');
+                    if (typeof onComplete === 'function') onComplete();
+                } else {
+                    // หากผู้ใช้กดยกเลิก/ออกจากระบบโดยยังไม่เปลี่ยนรหัสผ่าน ให้ล็อกเอาต์ทันทีเพื่อความปลอดภัย
+                    isLoggedIn = false;
+                    currentUser = null;
+                    sessionStorage.removeItem('currentUser');
+                    updateAuthUI();
+                    document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
+                    const guestWall = document.getElementById('view-guest-wall');
+                    if (guestWall) guestWall.classList.remove('hidden');
+                    showToast('กรุณาเข้าสู่ระบบและตั้งรหัสผ่านใหม่เพื่อใช้งาน', 'info');
+                }
+            });
+        }
+        window.promptForceChangePassword = promptForceChangePassword;
 
         function logout() {
             confirmAction(`ยืนยันการออกจากระบบ?`, () => {
@@ -1019,7 +1160,61 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                 const canSync = isLoggedIn && currentUser && (currentUser.role === 'ADMIN' || currentUser.role === 'Manager' || currentUser.role === 'StoreOfficer' || hasAccess('view-restock'));
                 cardErpSync.classList.toggle('hidden', !canSync);
             }
+
+            refreshPendingUsersBadge();
         }
+
+        let _pendingUsersListenerAttached = false;
+        function updatePendingUsersBadgesUI(pendingCount) {
+            const count = Number(pendingCount) || 0;
+            const isAdmin = isLoggedIn && currentUser && currentUser.role === 'ADMIN';
+            const sidebarBadge = document.getElementById('sidebar-pending-users-badge');
+            const cardBadge = document.getElementById('card-pending-users-badge');
+
+            if (sidebarBadge) {
+                if (isAdmin && count > 0) {
+                    sidebarBadge.textContent = count > 99 ? '99+' : String(count);
+                    sidebarBadge.title = `มีสมาชิกใหม่รออนุมัติ ${count} คน`;
+                    sidebarBadge.classList.remove('hidden');
+                } else {
+                    sidebarBadge.classList.add('hidden');
+                }
+            }
+            if (cardBadge) {
+                if (isAdmin && count > 0) {
+                    cardBadge.innerHTML = `<i class="fa-solid fa-user-clock"></i> รออนุมัติ ${count} คน`;
+                    cardBadge.classList.remove('hidden');
+                } else {
+                    cardBadge.classList.add('hidden');
+                }
+            }
+        }
+
+        async function refreshPendingUsersBadge() {
+            const isAdmin = isLoggedIn && currentUser && currentUser.role === 'ADMIN';
+            if (!isAdmin) {
+                updatePendingUsersBadgesUI(0);
+                return;
+            }
+            try {
+                if (typeof firebase !== 'undefined' && firebase.database) {
+                    if (!_pendingUsersListenerAttached) {
+                        _pendingUsersListenerAttached = true;
+                        firebase.database().ref('users').on('value', (snap) => {
+                            const list = ensureArray(snap.val());
+                            const pendingCnt = list.filter(u => u && u.accountStatus === 'pending').length;
+                            updatePendingUsersBadgesUI(pendingCnt);
+                        });
+                    } else {
+                        const snap = await firebase.database().ref('users').get();
+                        const list = ensureArray(snap.val());
+                        const pendingCnt = list.filter(u => u && u.accountStatus === 'pending').length;
+                        updatePendingUsersBadgesUI(pendingCnt);
+                    }
+                }
+            } catch (e) {}
+        }
+        window.refreshPendingUsersBadge = refreshPendingUsersBadge;
 
         async function syncFromGoogleSheetToSystem() {
             if (isSyncingFromGoogleSheets) {
@@ -1451,12 +1646,8 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                 
                 if (result.status === 'success') {
                     allFetchedUsers = result.data || [];
-                    const searchInput = document.getElementById('user_management_search');
-                    if (searchInput && searchInput.value.trim()) {
-                        filterUsersListTable();
-                    } else {
-                        renderUsersListTable(allFetchedUsers);
-                    }
+                    updateUsersFilterSummaryUI();
+                    filterUsersListTable();
                 } else {
                     tableBody.innerHTML = `
                         <tr>
@@ -1474,21 +1665,95 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
             }
         }
 
+        let currentUsersStatusFilter = 'all';
+
+        function setUsersStatusFilter(status) {
+            currentUsersStatusFilter = status || 'all';
+            updateUsersFilterSummaryUI();
+            filterUsersListTable();
+        }
+        window.setUsersStatusFilter = setUsersStatusFilter;
+
+        function updateUsersFilterSummaryUI() {
+            const list = Array.isArray(allFetchedUsers) ? allFetchedUsers : [];
+            const pendingCount = list.filter(u => u && u.accountStatus === 'pending').length;
+            const approvedCount = list.length - pendingCount;
+
+            const cAll = document.getElementById('countUsersAll');
+            const cPending = document.getElementById('countUsersPending');
+            const cApproved = document.getElementById('countUsersApproved');
+            if (cAll) cAll.textContent = String(list.length);
+            if (cPending) {
+                cPending.textContent = String(pendingCount);
+                cPending.className = pendingCount > 0
+                    ? 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500 text-white'
+                    : 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-600';
+            }
+            if (cApproved) cApproved.textContent = String(approvedCount);
+
+            const alertBanner = document.getElementById('pendingUsersAlertBanner');
+            const alertCount = document.getElementById('pendingUsersAlertCount');
+            if (alertBanner) {
+                if (pendingCount > 0) {
+                    if (alertCount) alertCount.textContent = String(pendingCount);
+                    alertBanner.classList.remove('hidden');
+                } else {
+                    alertBanner.classList.add('hidden');
+                }
+            }
+
+            const btnAll = document.getElementById('btnFilterUsersAll');
+            const btnPending = document.getElementById('btnFilterUsersPending');
+            const btnApproved = document.getElementById('btnFilterUsersApproved');
+            if (btnAll) {
+                btnAll.className = currentUsersStatusFilter === 'all'
+                    ? 'px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-slate-800 text-white border-slate-800'
+                    : 'px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-white text-slate-600 border-slate-200 hover:bg-slate-50';
+            }
+            if (btnPending) {
+                btnPending.className = currentUsersStatusFilter === 'pending'
+                    ? 'px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-amber-600 text-white border-amber-600'
+                    : 'px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-white text-slate-600 border-slate-200 hover:bg-amber-50';
+            }
+            if (btnApproved) {
+                btnApproved.className = currentUsersStatusFilter === 'approved'
+                    ? 'px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-emerald-600 text-white border-emerald-600'
+                    : 'px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-white text-slate-600 border-slate-200 hover:bg-emerald-50';
+            }
+
+            updatePendingUsersBadgesUI(pendingCount);
+        }
+
         function filterUsersListTable() {
             const searchVal = (document.getElementById('user_management_search')?.value || '').trim().toLowerCase();
-            if (!searchVal) {
-                renderUsersListTable(allFetchedUsers);
-                return;
+            let filtered = (allFetchedUsers || []).slice();
+
+            if (currentUsersStatusFilter === 'pending') {
+                filtered = filtered.filter(u => u && u.accountStatus === 'pending');
+            } else if (currentUsersStatusFilter === 'approved') {
+                filtered = filtered.filter(u => !u || u.accountStatus !== 'pending');
             }
-            const filtered = allFetchedUsers.filter(u => {
-                const name = (u.fullName || '').toLowerCase();
-                const dept = (u.department || '').toLowerCase();
-                const email = (u.email || '').toLowerCase();
-                const phone = (u.phone || '').toLowerCase();
-                const role = (u.role || '').toLowerCase();
-                const approverStr = u.canApprove ? 'อนุมัติได้ approver มีสิทธิ์' : 'ไม่มีสิทธิ์';
-                return name.includes(searchVal) || dept.includes(searchVal) || email.includes(searchVal) || phone.includes(searchVal) || role.includes(searchVal) || approverStr.includes(searchVal);
+
+            if (searchVal) {
+                filtered = filtered.filter(u => {
+                    const name = (u.fullName || '').toLowerCase();
+                    const dept = (u.department || '').toLowerCase();
+                    const email = (u.email || '').toLowerCase();
+                    const phone = (u.phone || '').toLowerCase();
+                    const role = (u.role || '').toLowerCase();
+                    const approverStr = u.canApprove ? 'อนุมัติได้ approver มีสิทธิ์' : 'ไม่มีสิทธิ์';
+                    const statusStr = u.accountStatus === 'pending' ? 'รออนุมัติ pending' : 'ใช้งานได้ approved';
+                    return name.includes(searchVal) || dept.includes(searchVal) || email.includes(searchVal) || phone.includes(searchVal) || role.includes(searchVal) || approverStr.includes(searchVal) || statusStr.includes(searchVal);
+                });
+            }
+
+            // ดันรายชื่อที่ "รออนุมัติ" ขึ้นบนสุดเสมอ เพื่อให้ ADMIN ตรวจสอบได้ทันที
+            filtered.sort((a, b) => {
+                const aPending = (a && a.accountStatus === 'pending') ? 1 : 0;
+                const bPending = (b && b.accountStatus === 'pending') ? 1 : 0;
+                return bPending - aPending;
             });
+
             renderUsersListTable(filtered);
         }
 
@@ -1563,25 +1828,61 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                 else if (u.priceLevel === 'COST') priceName = 'COST (ราคาต้นทุน)';
                 
                 const isSelf = u.email === currentUser.email;
+                const isAdminOperator = currentUser && currentUser.role === 'ADMIN';
+                const isPendingAccount = u.accountStatus === 'pending';
+                const pendingBadgeHtml = isPendingAccount
+                    ? `<div class="mt-0.5 flex flex-wrap items-center gap-1">
+                            <span class="inline-flex items-center gap-1 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200 animate-pulse"><i class="fa-solid fa-user-clock text-[8px]"></i>รออนุมัติเข้าใช้งาน</span>
+                            ${u.registeredAt ? `<span class="text-[9.5px] text-slate-400 font-normal">สมัคร: ${escapeHTML(u.registeredAt)}</span>` : ''}
+                       </div>`
+                    : '';
+                const resetBadgeHtml = (!isPendingAccount && u.mustChangePassword)
+                    ? `<div class="mt-0.5"><span class="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200"><i class="fa-solid fa-key text-[8px]"></i>รอตั้งรหัสผ่านใหม่ (0000)</span></div>`
+                    : '';
                 
-                const actionsHtml = isSystemAdmin
-                    ? `<span class="text-[10px] text-gray-400 font-semibold italic">ผู้สร้างระบบ</span>`
-                    : `
-                        <div class="flex justify-center gap-2">
-                            <button onclick="editUserRoleAndPrice('${escapeForJS(u.email)}')" class="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition rounded-lg text-xs font-semibold">
+                let actionsHtml = '';
+                if (isSystemAdmin) {
+                    actionsHtml = `<span class="text-[10px] text-gray-400 font-semibold italic">ผู้สร้างระบบ</span>`;
+                } else if (isPendingAccount) {
+                    actionsHtml = isAdminOperator
+                        ? `
+                            <div class="flex flex-wrap justify-center gap-1.5">
+                                <button onclick="approveUserByAdmin('${escapeForJS(u.email)}')" class="px-3 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 transition rounded-lg text-xs font-bold shadow-xs" title="อนุมัติให้เข้าใช้งานระบบ">
+                                    <i class="fa-solid fa-check mr-1"></i> อนุมัติ
+                                </button>
+                                <button onclick="rejectPendingUserByAdmin('${escapeForJS(u.email)}')" class="px-2.5 py-1.5 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white transition rounded-lg text-xs font-semibold" title="ไม่อนุมัติและลบคำขอสมัคร">
+                                    <i class="fa-solid fa-xmark mr-1"></i> ปฏิเสธ/ลบ
+                                </button>
+                            </div>
+                        `
+                        : `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-1 rounded-lg border border-amber-200">รอ ADMIN อนุมัติ</span>`;
+                } else {
+                    actionsHtml = `
+                        <div class="flex flex-wrap justify-center gap-1.5">
+                            <button onclick="editUserRoleAndPrice('${escapeForJS(u.email)}')" class="px-2.5 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition rounded-lg text-xs font-semibold" title="แก้ไขสิทธิ์และข้อมูลผู้ใช้">
                                 <i class="fa-solid fa-edit mr-1"></i> แก้ไข
                             </button>
+                            ${(isAdminOperator && !isSelf) ? `
+                            <button onclick="resetUserPasswordByAdmin('${escapeForJS(u.email)}')" class="px-2.5 py-1.5 bg-amber-50 text-amber-600 hover:bg-amber-500 hover:text-white transition rounded-lg text-xs font-semibold" title="รีเซตรหัสผ่านเป็น 0000">
+                                <i class="fa-solid fa-key mr-1"></i> รีเซตรหัส
+                            </button>
+                            ` : ''}
                             ${isSelf ? '' : `
-                            <button onclick="deleteUserByAdmin('${escapeForJS(u.email)}')" class="px-3 py-1.5 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white transition rounded-lg text-xs font-semibold">
+                            <button onclick="deleteUserByAdmin('${escapeForJS(u.email)}')" class="px-2.5 py-1.5 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white transition rounded-lg text-xs font-semibold" title="ลบผู้ใช้งาน">
                                 <i class="fa-solid fa-trash-can mr-1"></i> ลบ
                             </button>
                             `}
                         </div>
                     `;
+                }
 
                 const rowHtml = `
-                    <tr class="hover:bg-slate-50 transition border-b border-gray-100">
-                        <td class="px-4 py-3 font-semibold text-slate-800">${escapeHTML(u.fullName)}</td>
+                    <tr class="${isPendingAccount ? 'bg-amber-50/40 hover:bg-amber-50/80' : 'hover:bg-slate-50'} transition border-b border-gray-100">
+                        <td class="px-4 py-3 font-semibold text-slate-800">
+                            <div>${escapeHTML(u.fullName)}</div>
+                            ${pendingBadgeHtml}
+                            ${resetBadgeHtml}
+                        </td>
                         <td class="px-4 py-3 text-slate-500 text-xs">${escapeHTML(u.department)}</td>
                         <td class="px-4 py-3 text-xs font-mono text-slate-600">
                             <div><i class="fa-solid fa-phone text-slate-400 mr-1"></i>${escapeHTML(u.phone)}</div>
@@ -1696,6 +1997,223 @@ if (cardMachines) cardMachines.classList.toggle('hidden', !hasAccess('view-machi
                 if (checkboxEl) checkboxEl.disabled = false;
             }
         }
+
+        function approveUserByAdmin(targetEmail) {
+            if (!isLoggedIn || !currentUser || currentUser.role !== 'ADMIN') {
+                showToast('เฉพาะ ADMIN เท่านั้นที่สามารถอนุมัติสมาชิกใหม่ได้', 'error');
+                return;
+            }
+            const targetUser = (allFetchedUsers || []).find(u => String(u.email || '').toLowerCase() === String(targetEmail || '').toLowerCase());
+            if (!targetUser) {
+                showToast('ไม่พบข้อมูลผู้สมัครในระบบ', 'error');
+                return;
+            }
+            const typeLabel = targetUser.userType === 'outsource' ? 'Outsource (บุคลากรภายนอก)' : 'Insource (บุคลากรภายใน)';
+
+            Swal.fire({
+                title: 'อนุมัติผู้ใช้งานใหม่?',
+                html: `
+                    <div class="text-left text-xs space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-3.5 mt-1">
+                        <div><span class="text-slate-500">ชื่อ-นามสกุล:</span> <b class="text-slate-800">${escapeHTML(targetUser.fullName)}</b></div>
+                        <div><span class="text-slate-500">แผนก/ฝ่าย:</span> <b class="text-slate-700">${escapeHTML(targetUser.department || '-')}</b></div>
+                        <div><span class="text-slate-500">เบอร์โทร:</span> <span class="font-mono text-slate-700">${escapeHTML(targetUser.phone || '-')}</span></div>
+                        <div><span class="text-slate-500">อีเมล:</span> <span class="font-mono text-slate-700">${escapeHTML(targetUser.email)}</span></div>
+                        <div><span class="text-slate-500">ประเภท:</span> <span class="font-semibold text-slate-700">${escapeHTML(typeLabel)}</span></div>
+                        ${targetUser.registeredAt ? `<div><span class="text-slate-500">วันที่สมัคร:</span> <span class="font-mono text-slate-600">${escapeHTML(targetUser.registeredAt)}</span></div>` : ''}
+                        <div class="pt-2 border-t border-slate-200 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
+                            <i class="fa-solid fa-circle-check mr-1"></i> หลังอนุมัติ ผู้ใช้จะสามารถล็อกอินเข้าใช้งานเมนูเริ่มต้น (<b>แคตตาล็อก</b> และ <b>คู่มือ</b>) ได้ทันที และสามารถกด "แก้ไข" เพื่อเพิ่มสิทธิ์เมนูอื่นได้ภายหลัง
+                        </div>
+                    </div>
+                `,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fa-solid fa-check mr-1.5"></i> ยืนยันอนุมัติเข้าใช้งาน',
+                cancelButtonText: 'ยกเลิก',
+                confirmButtonColor: '#059669',
+                cancelButtonColor: '#94a3b8',
+                reverseButtons: true,
+                showLoaderOnConfirm: true,
+                customClass: {
+                    popup: 'rounded-2xl shadow-2xl',
+                    confirmButton: 'rounded-xl font-bold text-xs px-4 py-2.5',
+                    cancelButton: 'rounded-xl font-semibold text-xs px-4 py-2.5'
+                },
+                preConfirm: () => {
+                    return fetch(API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({
+                            action: 'approveUserByAdmin',
+                            payload: {
+                                requesterEmail: currentUser.email,
+                                targetEmail: targetUser.email
+                            }
+                        })
+                    }).then(res => res.json()).then(resData => {
+                        if (resData.status !== 'success') {
+                            throw new Error(resData.message || 'อนุมัติสมาชิกไม่สำเร็จ');
+                        }
+                        return resData;
+                    }).catch(err => {
+                        Swal.showValidationMessage(`<i class="fa-solid fa-circle-exclamation mr-1.5"></i>${err.message}`);
+                    });
+                },
+                allowOutsideClick: () => !Swal.isLoading()
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    showToast(`อนุมัติบัญชี ${targetUser.fullName} เรียบร้อยแล้ว`, 'success');
+                    fetchAndRenderUsersList();
+                }
+            });
+        }
+        window.approveUserByAdmin = approveUserByAdmin;
+
+        function rejectPendingUserByAdmin(targetEmail) {
+            if (!isLoggedIn || !currentUser || currentUser.role !== 'ADMIN') {
+                showToast('เฉพาะ ADMIN เท่านั้นที่สามารถปฏิเสธ/ลบคำขอสมัครได้', 'error');
+                return;
+            }
+            const targetUser = (allFetchedUsers || []).find(u => String(u.email || '').toLowerCase() === String(targetEmail || '').toLowerCase());
+            if (!targetUser) {
+                showToast('ไม่พบข้อมูลผู้สมัครในระบบ', 'error');
+                return;
+            }
+
+            Swal.fire({
+                title: 'ปฏิเสธและลบคำขอสมัคร?',
+                html: `
+                    <div class="text-left text-xs space-y-1.5 bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-rose-800">
+                        <div><b>ชื่อ-นามสกุล:</b> ${escapeHTML(targetUser.fullName)}</div>
+                        <div><b>แผนก:</b> ${escapeHTML(targetUser.department || '-')}</div>
+                        <div><b>อีเมล:</b> <span class="font-mono">${escapeHTML(targetUser.email)}</span></div>
+                        <div class="pt-1.5 text-[11px] text-rose-600">บัญชีนี้จะถูกลบออกจากระบบทันทีและไม่สามารถเข้าสู่ระบบได้</div>
+                    </div>
+                `,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fa-solid fa-trash-can mr-1.5"></i> ปฏิเสธและลบทิ้ง',
+                cancelButtonText: 'ยกเลิก',
+                confirmButtonColor: '#dc2626',
+                cancelButtonColor: '#94a3b8',
+                reverseButtons: true,
+                showLoaderOnConfirm: true,
+                customClass: {
+                    popup: 'rounded-2xl shadow-2xl',
+                    confirmButton: 'rounded-xl font-bold text-xs px-4 py-2.5',
+                    cancelButton: 'rounded-xl font-semibold text-xs px-4 py-2.5'
+                },
+                preConfirm: () => {
+                    return fetch(API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({
+                            action: 'deleteUserByAdmin',
+                            payload: {
+                                requesterEmail: currentUser.email,
+                                targetEmail: targetUser.email
+                            }
+                        })
+                    }).then(res => res.json()).then(resData => {
+                        if (resData.status !== 'success') {
+                            throw new Error(resData.message || 'ลบคำขอสมัครไม่สำเร็จ');
+                        }
+                        return resData;
+                    }).catch(err => {
+                        Swal.showValidationMessage(`<i class="fa-solid fa-circle-exclamation mr-1.5"></i>${err.message}`);
+                    });
+                },
+                allowOutsideClick: () => !Swal.isLoading()
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    showToast(`ลบคำขอสมัครของ ${targetUser.fullName} เรียบร้อยแล้ว`, 'info');
+                    fetchAndRenderUsersList();
+                }
+            });
+        }
+        window.rejectPendingUserByAdmin = rejectPendingUserByAdmin;
+
+        function resetUserPasswordByAdmin(targetEmail) {
+            if (!isLoggedIn || !currentUser || currentUser.role !== 'ADMIN') {
+                showToast('เฉพาะ ADMIN เท่านั้นที่สามารถรีเซตรหัสผ่านได้', 'error');
+                return;
+            }
+            const targetUser = (allFetchedUsers || []).find(u => String(u.email || '').toLowerCase() === String(targetEmail || '').toLowerCase());
+            if (!targetUser) {
+                showToast('ไม่พบข้อมูลผู้ใช้งาน', 'error');
+                return;
+            }
+            if (targetUser.email === 'nakyeet@gmail.com') {
+                showToast('ไม่สามารถรีเซตรหัสผ่านผู้สร้างระบบได้', 'error');
+                return;
+            }
+
+            Swal.fire({
+                title: 'ยืนยันการรีเซตรหัสผ่าน?',
+                html: `
+                    <div class="text-left text-xs space-y-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3.5 mt-1">
+                        <div><span class="text-slate-500">ชื่อผู้ใช้งาน:</span> <b class="text-slate-800">${escapeHTML(targetUser.fullName)}</b></div>
+                        <div><span class="text-slate-500">อีเมล:</span> <span class="font-mono text-slate-700">${escapeHTML(targetUser.email)}</span></div>
+                        <div class="pt-2 border-t border-slate-200 text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                            <i class="fa-solid fa-key mr-1"></i> รหัสผ่านจะถูกรีเซตเป็น <b class="font-mono text-sm px-1.5 py-0.5 bg-white border border-amber-300 rounded">0000</b><br>
+                            <span class="text-[11px] text-amber-600 mt-1 block">เมื่อผู้ใช้เข้าสู่ระบบด้วยรหัสผ่าน 0000 ระบบจะให้ตั้งรหัสผ่านใหม่ทันที</span>
+                        </div>
+                    </div>
+                `,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fa-solid fa-key mr-1.5"></i> ยืนยันรีเซตเป็น 0000',
+                cancelButtonText: 'ยกเลิก',
+                confirmButtonColor: '#d97706',
+                cancelButtonColor: '#94a3b8',
+                reverseButtons: true,
+                showLoaderOnConfirm: true,
+                customClass: {
+                    popup: 'rounded-2xl shadow-2xl',
+                    confirmButton: 'rounded-xl font-bold text-xs px-4 py-2.5',
+                    cancelButton: 'rounded-xl font-semibold text-xs px-4 py-2.5'
+                },
+                preConfirm: () => {
+                    return fetch(API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({
+                            action: 'resetUserPasswordByAdmin',
+                            payload: {
+                                requesterEmail: currentUser.email,
+                                targetEmail: targetUser.email
+                            }
+                        })
+                    }).then(res => res.json()).then(resData => {
+                        if (resData.status !== 'success') {
+                            throw new Error(resData.message || 'รีเซตรหัสผ่านไม่สำเร็จ');
+                        }
+                        return resData;
+                    }).catch(err => {
+                        Swal.showValidationMessage(`<i class="fa-solid fa-circle-exclamation mr-1.5"></i>${err.message}`);
+                    });
+                },
+                allowOutsideClick: () => !Swal.isLoading()
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'รีเซตรหัสผ่านสำเร็จ!',
+                        html: `
+                            <div class="text-xs text-slate-600 space-y-1.5">
+                                <p>รีเซตรหัสผ่านของ <b>${escapeHTML(targetUser.fullName)}</b> เรียบร้อยแล้ว</p>
+                                <p>รหัสผ่านชั่วคราวคือ <b class="font-mono text-base text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-lg">0000</b></p>
+                                <p class="text-[11px] text-slate-500">กรุณาแจ้งให้ผู้ใช้เข้าสู่ระบบด้วยรหัสนี้และตั้งรหัสผ่านใหม่</p>
+                            </div>
+                        `,
+                        confirmButtonText: 'ตกลง',
+                        confirmButtonColor: '#059669',
+                        customClass: { popup: 'rounded-2xl' }
+                    });
+                    fetchAndRenderUsersList();
+                }
+            });
+        }
+        window.resetUserPasswordByAdmin = resetUserPasswordByAdmin;
 
         function editUserRoleAndPrice(targetEmail) {
             const targetUser = allFetchedUsers.find(u => String(u.email).toLowerCase() === String(targetEmail).toLowerCase()) || {};
@@ -2582,6 +3100,9 @@ const BYPASS_ACTIONS = [
     'registerUser',
     'updateUserByAdmin',
     'deleteUserByAdmin',
+    'approveUserByAdmin',
+    'resetUserPasswordByAdmin',
+    'completeForcePasswordChange',
     'updateSelfProfile',
     'saveUserSignature',
     'updateUserApprovalPermission',
@@ -2633,6 +3154,15 @@ async function handleActionDirectlyOnFirebase(action, payload) {
             case 'deleteUserByAdmin':
                 await executeDirectDeleteUserByAdmin(payload);
                 return { status: 'success', message: 'ลบผู้ใช้สำเร็จ' };
+            case 'approveUserByAdmin':
+                await executeDirectApproveUserByAdmin(payload);
+                return { status: 'success', message: 'อนุมัติผู้ใช้งานสำเร็จ' };
+            case 'resetUserPasswordByAdmin':
+                await executeDirectResetUserPasswordByAdmin(payload);
+                return { status: 'success', message: 'รีเซตรหัสผ่านเป็น 0000 สำเร็จ' };
+            case 'completeForcePasswordChange':
+                await executeDirectCompleteForcePasswordChange(payload);
+                return { status: 'success', message: 'ตั้งรหัสผ่านใหม่สำเร็จ' };
             case 'updateSelfProfile':
                 return { status: 'success', data: await executeDirectUpdateSelfProfile(payload), message: 'อัปเดตโปรไฟล์สำเร็จ' };
             case 'saveUserSignature':
@@ -3112,6 +3642,12 @@ async function executeDirectLogin(payload) {
     const user = users.find(u => (String(u.email || "").toLowerCase() === username || String(u.phone || "").trim() === username));
     if (!user) throw new Error("ไม่พบชื่อผู้ใช้ (อีเมลหรือเบอร์โทรศัพท์) ในระบบ");
     if (user.passwordHash !== hash) throw new Error("รหัสผ่านไม่ถูกต้อง");
+    if (user.accountStatus === 'pending') {
+        throw new Error("บัญชีของคุณอยู่ระหว่างรอการอนุมัติจากผู้ดูแลระบบ (ADMIN) กรุณาติดต่อผู้ดูแลระบบเพื่อเปิดใช้งาน");
+    }
+    if (user.accountStatus === 'rejected') {
+        throw new Error("บัญชีของคุณไม่ได้รับการอนุมัติให้เข้าใช้งานระบบ");
+    }
     
     return {
         fullName: user.fullName,
@@ -3123,7 +3659,8 @@ async function executeDirectLogin(payload) {
         userType: user.userType || "insource",
         canApprove: !!user.canApprove,
         allowedViews: user.allowedViews || (user.role === 'ADMIN' ? ROLE_PERMISSIONS['ADMIN'] : (ROLE_PERMISSIONS[user.role] || ['view-catalog', 'view-manual'])),
-        signature: user.signature || ""
+        signature: user.signature || "",
+        mustChangePassword: !!user.mustChangePassword
     };
 }
 
@@ -3157,6 +3694,8 @@ async function executeDirectRegister(payload) {
         priceLevel: "A",
         userType: userType,
         canApprove: false,
+        accountStatus: "pending",
+        registeredAt: getFormattedDateTimeString(),
         allowedViews: ['view-catalog', 'view-manual']
     };
     users.push(newUser);
@@ -3180,6 +3719,9 @@ async function executeDirectGetUsersList(payload) {
         priceLevel: u.priceLevel || "A",
         userType: u.userType || "insource",
         canApprove: !!u.canApprove,
+        mustChangePassword: !!u.mustChangePassword,
+        accountStatus: u.accountStatus || "approved",
+        registeredAt: u.registeredAt || "",
         allowedViews: u.allowedViews || (u.role === 'ADMIN' ? ROLE_PERMISSIONS['ADMIN'] : (ROLE_PERMISSIONS[u.role] || ['view-catalog', 'view-manual']))
     }));
 }
@@ -3207,6 +3749,7 @@ async function executeDirectUpdateUserByAdmin(payload) {
     
     if (payload.password) {
         users[index].passwordHash = await sha256(payload.password);
+        users[index].mustChangePassword = false;
     }
     await firebase.database().ref('users').set(users);
     invalidateLocalCache();
@@ -3218,6 +3761,70 @@ async function executeDirectDeleteUserByAdmin(payload) {
     let users = ensureArray(snapshot.val());
     
     users = users.filter(u => String(u.email || "").toLowerCase() !== email);
+    await firebase.database().ref('users').set(users);
+    invalidateLocalCache();
+}
+
+async function executeDirectApproveUserByAdmin(payload) {
+    const requesterEmail = String(payload.requesterEmail || "").trim().toLowerCase();
+    const targetEmail = String(payload.targetEmail || payload.email || "").trim().toLowerCase();
+    if (!targetEmail) throw new Error("ไม่พบอีเมลผู้ใช้ที่ต้องการอนุมัติ");
+
+    const snapshot = await firebase.database().ref('users').get();
+    const users = ensureArray(snapshot.val());
+
+    const reqUser = users.find(u => String(u.email || "").toLowerCase() === requesterEmail);
+    if (!reqUser || reqUser.role !== 'ADMIN') {
+        throw new Error("เฉพาะ ADMIN เท่านั้นที่สามารถอนุมัติผู้ใช้งานใหม่ได้");
+    }
+
+    const index = users.findIndex(u => String(u.email || "").toLowerCase() === targetEmail);
+    if (index === -1) throw new Error("ไม่พบข้อมูลผู้สมัครในระบบ");
+
+    users[index].accountStatus = "approved";
+    users[index].approvedBy = reqUser.fullName || requesterEmail;
+    users[index].approvedAt = getFormattedDateTimeString();
+    await firebase.database().ref('users').set(users);
+    invalidateLocalCache();
+}
+
+async function executeDirectResetUserPasswordByAdmin(payload) {
+    const requesterEmail = String(payload.requesterEmail || "").trim().toLowerCase();
+    const targetEmail = String(payload.targetEmail || payload.email || "").trim().toLowerCase();
+    if (!targetEmail) throw new Error("ไม่พบอีเมลผู้ใช้ที่ต้องการรีเซตรหัสผ่าน");
+    if (targetEmail === 'nakyeet@gmail.com') throw new Error("ไม่สามารถรีเซตรหัสผ่านผู้สร้างระบบได้");
+
+    const snapshot = await firebase.database().ref('users').get();
+    const users = ensureArray(snapshot.val());
+
+    const reqUser = users.find(u => String(u.email || "").toLowerCase() === requesterEmail);
+    if (!reqUser || reqUser.role !== 'ADMIN') {
+        throw new Error("เฉพาะ ADMIN เท่านั้นที่สามารถรีเซตรหัสผ่านผู้ใช้งานได้");
+    }
+
+    const index = users.findIndex(u => String(u.email || "").toLowerCase() === targetEmail);
+    if (index === -1) throw new Error("ไม่พบข้อมูลผู้ใช้งานในระบบ");
+
+    users[index].passwordHash = await sha256("0000");
+    users[index].mustChangePassword = true;
+    await firebase.database().ref('users').set(users);
+    invalidateLocalCache();
+}
+
+async function executeDirectCompleteForcePasswordChange(payload) {
+    const currentEmail = String(payload.currentEmail || "").trim().toLowerCase();
+    const newPassword = String(payload.newPassword || "").trim();
+    if (!currentEmail) throw new Error("ไม่พบข้อมูลบัญชีผู้ใช้งาน");
+    if (!newPassword || newPassword.length < 4) throw new Error("รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร");
+    if (newPassword === '0000') throw new Error('กรุณาตั้งรหัสผ่านใหม่ที่ไม่ใช่ "0000"');
+
+    const snapshot = await firebase.database().ref('users').get();
+    const users = ensureArray(snapshot.val());
+    const index = users.findIndex(u => String(u.email || "").toLowerCase() === currentEmail);
+    if (index === -1) throw new Error("ไม่พบข้อมูลบัญชีผู้ใช้ในระบบ");
+
+    users[index].passwordHash = await sha256(newPassword);
+    users[index].mustChangePassword = false;
     await firebase.database().ref('users').set(users);
     invalidateLocalCache();
 }
@@ -3242,6 +3849,7 @@ async function executeDirectUpdateSelfProfile(payload) {
     
     if (payload.password) {
         users[index].passwordHash = await sha256(payload.password);
+        users[index].mustChangePassword = false;
     }
     if (payload.signature !== undefined) {
         users[index].signature = payload.signature;

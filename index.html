@@ -610,7 +610,7 @@
                     <li class="protected-nav-item hidden" data-view="view-restock"><a href="#" onclick="switchView('view-restock', this);" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-boxes-stacked mr-3 w-5 text-center flex-shrink-0 text-sky-400"></i><span class="font-bold text-sky-300">เติมสต็อกอะไหล่</span></a></li>
                     <li class="protected-nav-item hidden border-t border-slate-700/30 my-1 pt-1" data-view="divider-admin"></li>
                     <li class="protected-nav-item hidden" data-view="view-report"><a href="#" onclick="switchView('view-report', this); initReportView();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-chart-pie mr-3 w-5 text-center flex-shrink-0 text-emerald-400"></i><span>Report</span></a></li>
-                    <li class="protected-nav-item hidden" data-view="view-settings"><a href="#" onclick="switchView('view-settings', this); initSettingsView();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-cog mr-3 w-5 text-center flex-shrink-0 text-slate-400"></i><span>ตั้งค่าระบบ</span></a></li>
+                    <li class="protected-nav-item hidden" data-view="view-settings"><a href="#" onclick="switchView('view-settings', this); initSettingsView();" class="menu-item flex items-center px-4 py-3 rounded-lg text-gray-300 hover:bg-slate-700 hover:text-white transition-all"><i class="fa-solid fa-cog mr-3 w-5 text-center flex-shrink-0 text-slate-400"></i><span>ตั้งค่าระบบ</span><span id="sidebar-pending-users-badge" class="hidden ml-auto px-1.5 py-0.5 text-[10px] font-extrabold bg-rose-500 text-white rounded-full leading-none shadow-sm">0</span></a></li>
                 </ul>
             </nav>
             <!-- Auth Section -->
@@ -2132,9 +2132,12 @@
                             <div class="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0 group-hover:bg-amber-600 group-hover:text-white transition-all duration-300">
                                 <i class="fa-solid fa-users-gear text-xl"></i>
                             </div>
-                            <div>
-                                <h3 class="text-lg font-bold text-slate-800 group-hover:text-amber-600 transition-all duration-300">จัดการ USER</h3>
-                                <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">บริหารจัดการสมาชิกในระบบ แก้ไขระดับสิทธิ์การใช้งาน (ADMIN, Manager, user), ลบสมาชิก หรือเลือกระดับราคาสินค้าที่เหมาะสม</p>
+                            <div class="flex-1 min-w-0">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <h3 class="text-lg font-bold text-slate-800 group-hover:text-amber-600 transition-all duration-300">จัดการ USER</h3>
+                                    <span id="card-pending-users-badge" class="hidden inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 bg-rose-100 text-rose-700 border border-rose-200 rounded-full animate-pulse"></span>
+                                </div>
+                                <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">อนุมัติสมาชิกใหม่ บริหารจัดการสิทธิ์การใช้งาน (ADMIN, Manager, user) รีเซตรหัสผ่าน และกำหนดระดับราคาสินค้า</p>
                             </div>
                         </div>
                         <!-- Card 3: จับคู่อะไหล่-เครื่องจักร -->
@@ -2276,15 +2279,44 @@
                         </div>
                     </div>
 
-                    <!-- Search & Action Panel -->
-                    <div class="bg-white rounded-2xl border border-gray-150 p-4 shadow-sm mb-6 w-full flex items-center justify-between gap-4">
-                        <div class="relative w-full sm:w-80">
-                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                                <i class="fa-solid fa-search"></i>
-                            </span>
-                            <input type="text" id="user_management_search" onkeyup="filterUsersListTable()" placeholder="ค้นหาชื่อ, แผนก, อีเมล หรือเบอร์..." class="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 text-sm transition">
+                    <!-- Pending Users Alert Banner (แสดงเมื่อมีสมาชิกใหม่รออนุมัติ) -->
+                    <div id="pendingUsersAlertBanner" class="hidden mb-4 bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                        <div class="flex items-start sm:items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center flex-shrink-0">
+                                <i class="fa-solid fa-user-clock text-lg"></i>
+                            </div>
+                            <div>
+                                <div class="text-sm font-bold text-amber-900">มีผู้สมัครสมาชิกใหม่รออนุมัติ <span id="pendingUsersAlertCount" class="text-rose-600 font-extrabold">0</span> คน</div>
+                                <div class="text-xs text-amber-700 mt-0.5">บัญชีที่รออนุมัติจะยังไม่สามารถเข้าสู่ระบบได้จนกว่าผู้ดูแลระบบ (ADMIN) จะกดอนุมัติ</div>
+                            </div>
                         </div>
-                        <div>
+                        <button type="button" onclick="setUsersStatusFilter('pending')" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition shadow-sm flex-shrink-0">
+                            <i class="fa-solid fa-filter mr-1.5"></i>ดูเฉพาะรออนุมัติ
+                        </button>
+                    </div>
+
+                    <!-- Search & Action Panel -->
+                    <div class="bg-white rounded-2xl border border-gray-150 p-4 shadow-sm mb-6 w-full flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
+                            <div class="relative w-full sm:w-72">
+                                <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+                                    <i class="fa-solid fa-search"></i>
+                                </span>
+                                <input type="text" id="user_management_search" onkeyup="filterUsersListTable()" placeholder="ค้นหาชื่อ, แผนก, อีเมล หรือเบอร์..." class="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 text-sm transition">
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button type="button" id="btnFilterUsersAll" onclick="setUsersStatusFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-slate-800 text-white border-slate-800">
+                                    ทั้งหมด <span id="countUsersAll" class="ml-1 opacity-80">0</span>
+                                </button>
+                                <button type="button" id="btnFilterUsersPending" onclick="setUsersStatusFilter('pending')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-white text-slate-600 border-slate-200 hover:bg-amber-50">
+                                    <i class="fa-solid fa-user-clock mr-1 text-amber-500"></i>รออนุมัติ <span id="countUsersPending" class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-600">0</span>
+                                </button>
+                                <button type="button" id="btnFilterUsersApproved" onclick="setUsersStatusFilter('approved')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-white text-slate-600 border-slate-200 hover:bg-emerald-50">
+                                    <i class="fa-solid fa-circle-check mr-1 text-emerald-500"></i>ใช้งานได้ <span id="countUsersApproved" class="ml-1 opacity-80">0</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-end">
                             <button onclick="switchView('view-settings')" class="text-xs font-bold text-gray-500 hover:text-gray-700 transition flex items-center gap-1.5"><i class="fa-solid fa-arrow-left"></i> กลับไปตั้งค่า</button>
                         </div>
                     </div>
@@ -3236,9 +3268,9 @@
     </script>
 
     <!-- Modular Application Scripts -->
-    <script src="js/common.js?v=20261203_4"></script>
-    <script src="js/catalog.js?v=20261203_4"></script>
-    <script src="js/requisition.js?v=20261203_4"></script>
-    <script src="js/restock.js?v=20261203_4"></script>
+    <script src="js/common.js?v=20261209_1"></script>
+    <script src="js/catalog.js?v=20261209_1"></script>
+    <script src="js/requisition.js?v=20261209_1"></script>
+    <script src="js/restock.js?v=20261209_1"></script>
 </body>
 </html>

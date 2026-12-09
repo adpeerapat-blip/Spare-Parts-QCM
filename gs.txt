@@ -220,6 +220,18 @@ function doPost(e) {
       response.data = deleteUserByAdmin(payload);
       response.message = 'ลบผู้ใช้สำเร็จ';
     }
+    else if (action === 'approveUserByAdmin') {
+      response.data = approveUserByAdmin(payload);
+      response.message = 'อนุมัติผู้ใช้งานสำเร็จ';
+    }
+    else if (action === 'resetUserPasswordByAdmin') {
+      response.data = resetUserPasswordByAdmin(payload);
+      response.message = 'รีเซตรหัสผ่านเป็น 0000 สำเร็จ';
+    }
+    else if (action === 'completeForcePasswordChange') {
+      response.data = completeForcePasswordChange(payload);
+      response.message = 'ตั้งรหัสผ่านใหม่สำเร็จ';
+    }
     else if (action === 'updateSelfProfile') {
       response.data = updateSelfProfile(payload);
       response.message = 'ปรับปรุงโปรไฟล์สำเร็จ';
@@ -1745,6 +1757,8 @@ function registerUser(payload) {
     priceLevel: "A",
     userType: userType || "insource",
     canApprove: false,
+    accountStatus: "pending",
+    registeredAt: Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss"),
     allowedViews: ["view-catalog", "view-manual"]
   };
   users.push(newUser);
@@ -1757,6 +1771,7 @@ function registerUser(payload) {
     priceLevel: newUser.priceLevel,
     userType: newUser.userType,
     canApprove: newUser.canApprove,
+    accountStatus: newUser.accountStatus,
     allowedViews: newUser.allowedViews
   };
 }
@@ -1782,6 +1797,13 @@ function loginUser(payload) {
     throw new Error("รหัสผ่านไม่ถูกต้อง");
   }
 
+  if (user.accountStatus === 'pending') {
+    throw new Error("บัญชีของคุณอยู่ระหว่างรอการอนุมัติจากผู้ดูแลระบบ (ADMIN) กรุณาติดต่อผู้ดูแลระบบเพื่อเปิดใช้งาน");
+  }
+  if (user.accountStatus === 'rejected') {
+    throw new Error("บัญชีของคุณไม่ได้รับการอนุมัติให้เข้าใช้งานระบบ");
+  }
+
   const defaultViews = (user.role === 'ADMIN')
     ? ['view-catalog', 'view-pos', 'view-transactions', 'view-add-product', 'view-machines', 'view-mapping', 'view-edit-products', 'view-edit-mapping', 'view-restock', 'view-report', 'view-restock-history', 'view-settings', 'view-manage-manuals', 'view-manual', 'view-user-management']
     : (user.role === 'Manager' ? ['view-catalog', 'view-pos', 'view-transactions', 'view-add-product', 'view-edit-products', 'view-restock', 'view-report', 'view-restock-history', 'view-settings', 'view-manage-manuals', 'view-manual', 'view-user-management'] : ['view-catalog', 'view-manual']);
@@ -1795,6 +1817,7 @@ function loginUser(payload) {
     priceLevel: user.priceLevel || "A",
     userType: user.userType || "insource",
     canApprove: !!user.canApprove,
+    mustChangePassword: !!user.mustChangePassword,
     allowedViews: user.allowedViews || defaultViews
   };
 }
@@ -1818,6 +1841,9 @@ function getUsersList(payload) {
     priceLevel: u.priceLevel || "A",
     userType: u.userType || "insource",
     canApprove: !!u.canApprove,
+    mustChangePassword: !!u.mustChangePassword,
+    accountStatus: u.accountStatus || "approved",
+    registeredAt: u.registeredAt || "",
     allowedViews: u.allowedViews || (u.role === 'ADMIN' ? ['view-catalog', 'view-pos', 'view-transactions', 'view-add-product', 'view-machines', 'view-mapping', 'view-edit-products', 'view-edit-mapping', 'view-restock', 'view-report', 'view-restock-history', 'view-settings', 'view-manage-manuals', 'view-manual', 'view-user-management'] : (u.role === 'Manager' ? ['view-catalog', 'view-pos', 'view-transactions', 'view-add-product', 'view-edit-products', 'view-restock', 'view-report', 'view-restock-history', 'view-settings', 'view-manage-manuals', 'view-manual', 'view-user-management'] : ['view-catalog', 'view-manual']))
   }));
 }
@@ -1906,6 +1932,74 @@ function deleteUserByAdmin(payload) {
   return { status: "success" };
 }
 
+function approveUserByAdmin(payload) {
+  const requesterEmail = String(payload.requesterEmail || "").trim().toLowerCase();
+  const targetEmail = String(payload.targetEmail || "").trim().toLowerCase();
+
+  const users = getUsersJSON();
+  const reqUser = users.find(u => String(u.email).toLowerCase() === requesterEmail);
+  if (!reqUser || reqUser.role !== 'ADMIN') {
+    throw new Error("เฉพาะ ADMIN เท่านั้นที่สามารถอนุมัติผู้ใช้งานใหม่ได้");
+  }
+
+  const targetUser = users.find(u => String(u.email).toLowerCase() === targetEmail);
+  if (!targetUser) {
+    throw new Error("ไม่พบข้อมูลผู้สมัครในระบบ");
+  }
+
+  targetUser.accountStatus = "approved";
+  targetUser.approvedBy = reqUser.fullName || requesterEmail;
+  targetUser.approvedAt = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+  saveUsersJSON(users);
+  return { status: "success" };
+}
+
+function resetUserPasswordByAdmin(payload) {
+  const requesterEmail = String(payload.requesterEmail || "").trim().toLowerCase();
+  const targetEmail = String(payload.targetEmail || "").trim().toLowerCase();
+
+  const users = getUsersJSON();
+  const reqUser = users.find(u => String(u.email).toLowerCase() === requesterEmail);
+  if (!reqUser || reqUser.role !== 'ADMIN') {
+    throw new Error("เฉพาะ ADMIN เท่านั้นที่สามารถรีเซตรหัสผ่านผู้ใช้งานได้");
+  }
+  if (targetEmail === 'nakyeet@gmail.com') {
+    throw new Error("ไม่สามารถรีเซตรหัสผ่านผู้สร้างระบบได้");
+  }
+
+  const targetUser = users.find(u => String(u.email).toLowerCase() === targetEmail);
+  if (!targetUser) {
+    throw new Error("ไม่พบข้อมูลผู้ใช้งานที่ต้องการรีเซตรหัสผ่าน");
+  }
+
+  targetUser.passwordHash = hashPassword("0000");
+  targetUser.mustChangePassword = true;
+  saveUsersJSON(users);
+  return { status: "success" };
+}
+
+function completeForcePasswordChange(payload) {
+  const currentEmail = String(payload.currentEmail || "").trim().toLowerCase();
+  const newPassword = String(payload.newPassword || "").trim();
+  if (!newPassword || newPassword.length < 4) {
+    throw new Error("รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร");
+  }
+  if (newPassword === '0000') {
+    throw new Error('กรุณาตั้งรหัสผ่านใหม่ที่ไม่ใช่ "0000"');
+  }
+
+  const users = getUsersJSON();
+  const user = users.find(u => String(u.email).toLowerCase() === currentEmail);
+  if (!user) {
+    throw new Error("ไม่พบข้อมูลบัญชีผู้ใช้งานของคุณ");
+  }
+
+  user.passwordHash = hashPassword(newPassword);
+  user.mustChangePassword = false;
+  saveUsersJSON(users);
+  return { status: "success" };
+}
+
 function updateSelfProfile(payload) {
   const currentEmail = String(payload.currentEmail).trim().toLowerCase();
   const fullName = String(payload.fullName).trim();
@@ -1943,6 +2037,7 @@ function updateSelfProfile(payload) {
   user.email = email;
   if (password) {
     user.passwordHash = hashPassword(password);
+    user.mustChangePassword = false;
   }
   
   saveUsersJSON(users);
